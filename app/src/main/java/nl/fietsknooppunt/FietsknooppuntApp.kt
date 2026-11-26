@@ -1,0 +1,26 @@
+package nl.fietsknooppunt
+
+import android.app.Application
+import android.content.Context
+import nl.fietsknooppunt.data.KnooppuntRepository
+import nl.fietsknooppunt.data.RouteDatabase
+import org.osmdroid.config.Configuration
+import java.io.File
+
+class FietsknooppuntApp : Application() {
+    val database by lazy { RouteDatabase.create(this) }
+    val knooppunten by lazy { KnooppuntRepository(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        Configuration.getInstance().apply {
+            load(this@FietsknooppuntApp, getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
+            // De OSM-tileservers vereisen een herkenbare user agent.
+            userAgentValue = packageName
+            osmdroidBasePath = File(cacheDir, "osmdroid")
+            osmdroidTileCache = File(osmdroidBasePath, "tiles")
+        }
+    }
+}
+
+val Context.app: FietsknooppuntApp get() = applicationContext as FietsknooppuntApp

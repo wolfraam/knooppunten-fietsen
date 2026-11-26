@@ -1,0 +1,67 @@
+package nl.fietsknooppunt.data
+
+import android.content.Context
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Entity
+import androidx.room.Insert
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.TypeConverter
+import androidx.room.TypeConverters
+import kotlinx.coroutines.flow.Flow
+
+/** Een fietsroute: een naam en een geordende lijst knooppunt-id's. */
+@Entity(tableName = "routes")
+data class Route(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val nodeIds: List<Long> = emptyList(),
+    val updatedAt: Long = System.currentTimeMillis(),
+)
+
+class Converters {
+    @TypeConverter
+    fun fromIds(ids: List<Long>): String = ids.joinToString(",")
+
+    @TypeConverter
+    fun toIds(value: String): List<Long> =
+        if (value.isEmpty()) emptyList() else value.split(',').map { it.toLong() }
+}
+
+@Dao
+interface RouteDao {
+    @Query("SELECT * FROM routes ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<Route>>
+
+    @Query("SELECT * FROM routes WHERE id = :id")
+    fun observe(id: Long): Flow<Route?>
+
+    @Query("SELECT * FROM routes WHERE id = :id")
+    suspend fun get(id: Long): Route?
+
+    @Insert
+    suspend fun insert(route: Route): Long
+
+    @Query("UPDATE routes SET name = :name, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun rename(id: Long, name: String, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("UPDATE routes SET nodeIds = :nodeIds, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateNodes(id: Long, nodeIds: List<Long>, updatedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM routes WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+@Database(entities = [Route::class], version = 1, exportSchema = false)
+@TypeConverters(Converters::class)
+abstract class RouteDatabase : RoomDatabase() {
+    abstract fun routeDao(): RouteDao
+
+    companion object {
+        fun create(context: Context): RouteDatabase =
+            Room.databaseBuilder(context, RouteDatabase::class.java, "routes.db").build()
+    }
+}

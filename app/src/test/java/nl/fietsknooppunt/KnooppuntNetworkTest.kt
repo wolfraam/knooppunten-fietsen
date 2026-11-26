@@ -1,0 +1,55 @@
+package nl.fietsknooppunt
+
+import nl.fietsknooppunt.data.Converters
+import nl.fietsknooppunt.data.KnooppuntNetwork
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KnooppuntNetworkTest {
+    private val csv = """
+        # commentaar
+        N,100,23,52.000000,5.900000
+        N,200,41,52.010000,5.920000
+        N,300,7,52.300000,6.100000
+        E,100,200
+        E,200,300
+        E,200,999
+    """.trimIndent()
+
+    private val network = KnooppuntNetwork.parse(csv.lineSequence())
+
+    @Test
+    fun parsesNodesAndEdges() {
+        assertEquals(3, network.byId.size)
+        assertEquals("41", network[200]?.ref)
+        assertEquals(setOf(100L, 300L), network.neighboursOf(200))
+        assertEquals(setOf(200L), network.neighboursOf(100))
+    }
+
+    @Test
+    fun inBoxReturnsOnlyNodesInside() {
+        val ids = network.inBox(north = 52.05, south = 51.95, east = 5.95, west = 5.85).map { it.id }.toSet()
+        assertEquals(setOf(100L, 200L), ids)
+        assertTrue(network.inBox(53.0, 52.9, 7.0, 6.9).isEmpty())
+    }
+
+    @Test
+    fun bundledDataParses() {
+        val file = java.io.File("src/main/assets/knooppunten.csv")
+        val real = file.bufferedReader().useLines { KnooppuntNetwork.parse(it) }
+        assertTrue("te weinig knooppunten: ${real.byId.size}", real.byId.size > 5000)
+        val connected = real.byId.keys.count { real.neighboursOf(it).isNotEmpty() }
+        assertTrue("te weinig verbonden knooppunten: $connected", connected > real.byId.size * 0.8)
+        real.byId.values.forEach { k ->
+            assertTrue("${k.id} ligt buiten de Benelux", k.lat in 50.0..54.0 && k.lon in 3.0..8.0)
+        }
+    }
+
+    @Test
+    fun converterRoundTrip() {
+        val c = Converters()
+        assertEquals(listOf(1L, 22L, 333L), c.toIds(c.fromIds(listOf(1, 22, 333))))
+        assertEquals(emptyList<Long>(), c.toIds(c.fromIds(emptyList())))
+    }
+}
