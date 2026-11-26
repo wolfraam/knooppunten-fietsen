@@ -1,5 +1,7 @@
 package nl.fietsknooppunt.ui.edit
 
+import android.location.LocationManager
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -10,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -35,6 +38,8 @@ fun KnooppuntMap(
     onRouteTap: (position: Int) -> Unit,
     onZoomChanged: (Double) -> Unit,
     focus: FocusRequest?,
+    locate: LocateRequest?,
+    onLocateMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -42,6 +47,8 @@ fun KnooppuntMap(
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnRouteTap by rememberUpdatedState(onRouteTap)
     val currentOnZoom by rememberUpdatedState(onZoomChanged)
+    val currentOnLocateMessage by rememberUpdatedState(onLocateMessage)
+    val latestLocate by rememberUpdatedState(locate)
 
     val mapView = remember {
         MapView(context).apply {
@@ -60,6 +67,10 @@ fun KnooppuntMap(
     val overlay = remember(network) {
         // Onder de copyright-regel, zodat die altijd leesbaar blijft.
         KnooppuntOverlay(network, density).also { mapView.overlays.add(0, it) }
+    }
+    val locationOverlay = remember {
+        // Boven de knooppunten, maar onder de copyright-regel.
+        createMyLocationOverlay(context, mapView, density).also { mapView.overlays.add(mapView.overlays.size - 1, it) }
     }
 
     DisposableEffect(mapView) {
@@ -113,6 +124,36 @@ fun KnooppuntMap(
         mapView.controller.animateTo(GeoPoint(k.lat, k.lon))
     }
 
+    LaunchedEffect(locate) {
+        // Stip tonen zodra er toestemming is, ook zonder dat er op de knop is gedrukt.
+        if (!hasLocationPermission(context)) return@LaunchedEffect
+        if (!locationOverlay.isMyLocationEnabled) locationOverlay.enableMyLocation()
+        val request = locate ?: return@LaunchedEffect
+
+        val manager = context.getSystemService(LocationManager::class.java)
+        if (!LocationManagerCompat.isLocationEnabled(manager)) {
+            currentOnLocateMessage("Zet locatie aan om je positie op de kaart te zien")
+            return@LaunchedEffect
+        }
+        val zoomTo = { point: GeoPoint ->
+            mapView.controller.animateTo(point, maxOf(mapView.zoomLevelDouble, LOCATE_ZOOM), null)
+        }
+        val known = locationOverlay.myLocation ?: recentKnownLocation(manager)?.let { GeoPoint(it) }
+        if (known != null) {
+            zoomTo(known)
+            return@LaunchedEffect
+        }
+        currentOnLocateMessage("Locatie zoeken…")
+        locationOverlay.runOnFirstFix {
+            // Draait op een achtergrondthread. Niet meer verspringen als er intussen een nieuwer
+            // verzoek is of het zo lang duurde dat de gebruiker waarschijnlijk al verder is.
+            mapView.post {
+                val fresh = SystemClock.elapsedRealtime() - request.requestedAt <= LOCATE_TIMEOUT_MS
+                if (latestLocate === request && fresh) locationOverlay.myLocation?.let(zoomTo)
+            }
+        }
+    }
+
     AndroidView(
         factory = { mapView },
         modifier = modifier,
@@ -136,3 +177,6 @@ fun KnooppuntMap(
         },
     )
 }
+
+private const val LOCATE_ZOOM = 15.0
+private const val LOCATE_TIMEOUT_MS = 30_000L

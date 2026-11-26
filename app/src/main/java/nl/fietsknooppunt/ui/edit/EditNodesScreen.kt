@@ -1,5 +1,7 @@
 package nl.fietsknooppunt.ui.edit
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -39,6 +42,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +51,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import nl.fietsknooppunt.R
 import nl.fietsknooppunt.ui.theme.Orange
 import nl.fietsknooppunt.ui.theme.OrangeContainer
@@ -88,6 +94,18 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     var zoom by remember { mutableDoubleStateOf(8.0) }
     var focus by remember { mutableStateOf<FocusRequest?>(null) }
+    var locate by remember { mutableStateOf<LocateRequest?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val showMessage = { text: String -> scope.launch { snackbar.showSnackbar(text) }; Unit }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        if (result.values.any { it }) locate = LocateRequest()
+        else showMessage("Zonder toestemming voor locatie kan de kaart je positie niet tonen")
+    }
+    val onLocate = {
+        if (hasLocationPermission(context)) locate = LocateRequest()
+        else permissionLauncher.launch(LOCATION_PERMISSIONS)
+    }
 
     LaunchedEffect(ui.message) {
         ui.message?.let {
@@ -143,12 +161,22 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                     onRouteTap = viewModel::setInsertPosition,
                     onZoomChanged = { zoom = it },
                     focus = focus,
+                    locate = locate,
+                    onLocateMessage = showMessage,
                     modifier = Modifier.fillMaxSize(),
                 )
                 MapLegend(
                     zoomedOut = zoom < KnooppuntOverlay.MIN_ZOOM_NETWORK,
                     modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
                 )
+                SmallFloatingActionButton(
+                    onClick = onLocate,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                ) {
+                    Icon(painterResource(R.drawable.ic_my_location), contentDescription = "Naar mijn locatie")
+                }
             }
             // Vaste, ondoorzichtige achtergrond zodat de kaart nooit door de routelijst heen schijnt.
             Column(Modifier.fillMaxWidth().weight(0.45f).background(MaterialTheme.colorScheme.surface)) {
