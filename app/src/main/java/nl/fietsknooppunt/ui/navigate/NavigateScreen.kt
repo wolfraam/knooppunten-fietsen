@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,13 +75,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import nl.fietsknooppunt.R
 import nl.fietsknooppunt.navigation.Fix
+import nl.fietsknooppunt.navigation.RouteTrack
 import nl.fietsknooppunt.navigation.formatDistance
 import nl.fietsknooppunt.ui.edit.LOCATION_PERMISSIONS
 import nl.fietsknooppunt.ui.edit.hasLocationPermission
 import nl.fietsknooppunt.ui.edit.recentKnownLocation
-import nl.fietsknooppunt.ui.theme.OnOrangeContainer
 import nl.fietsknooppunt.ui.theme.Orange
-import nl.fietsknooppunt.ui.theme.OrangeContainer
 
 /** Waarom er (nog) geen positie is. */
 private enum class LocationStatus { OK, NO_PERMISSION, DISABLED }
@@ -134,7 +132,7 @@ fun NavigateScreen(viewModel: NavigateViewModel, onClose: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        TopPanel(ui, status, onRequestPermission = requestPermission)
+        TopPanel(ui, status, mapOrientation, onRequestPermission = requestPermission)
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
             val track = ui.track
             if (track != null) {
@@ -148,15 +146,12 @@ fun NavigateScreen(viewModel: NavigateViewModel, onClose: () -> Unit) {
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            if (ui.position != null && !ui.onRoute && !ui.arrived) {
-                OffRouteBanner(ui.offset, Modifier.align(Alignment.TopCenter).padding(12.dp))
-            }
             if (track != null) {
                 Compass(
                     orientation = mapOrientation,
                     headingUp = headingUp,
                     onClick = { headingUp = !headingUp },
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = if (ui.position != null && !ui.onRoute) 72.dp else 12.dp, end = 12.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 )
             }
             if (!follow && ui.position != null) {
@@ -175,9 +170,11 @@ fun NavigateScreen(viewModel: NavigateViewModel, onClose: () -> Unit) {
 }
 
 @Composable
-private fun TopPanel(ui: NavigateUiState, status: LocationStatus, onRequestPermission: () -> Unit) {
-    val green = MaterialTheme.colorScheme.primary
-    val onGreen = MaterialTheme.colorScheme.onPrimary
+private fun TopPanel(ui: NavigateUiState, status: LocationStatus, mapOrientation: Float, onRequestPermission: () -> Unit) {
+    // Van de route af: oranje, zodat het ook vanuit een ooghoek opvalt.
+    val leftRoute = ui.rejoin != null && ui.started && !ui.arrived && status == LocationStatus.OK
+    val green = if (leftRoute) Orange else MaterialTheme.colorScheme.primary
+    val onGreen = if (leftRoute) Color.White else MaterialTheme.colorScheme.onPrimary
     Box(
         Modifier.fillMaxWidth().background(green).statusBarsPadding()
             .heightIn(min = 96.dp).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -207,6 +204,38 @@ private fun TopPanel(ui: NavigateUiState, status: LocationStatus, onRequestPermi
             info == null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircularProgressIndicator(color = onGreen, strokeWidth = 3.dp, modifier = Modifier.size(24.dp))
                 PanelMessage("Locatie zoeken…", onGreen)
+            }
+            ui.rejoin != null && ui.position != null -> {
+                val pos = ui.position
+                val r = ui.rejoin
+                val next = info.next?.let { track.knooppunten[it] }
+                // Richting zoals op de kaart: koers naar het terugkeerpunt min de draaiing van de kaart.
+                val direction = RouteTrack.bearing(pos.lat, pos.lon, r.lat, r.lon) + mapOrientation
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    DirectionBadge(direction, size = 60.dp, fill = onGreen, arrowColor = green)
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text(
+                            formatDistance(r.distance),
+                            color = onGreen,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                        Text(
+                            if (ui.started) "terug naar de route" else "naar de route",
+                            color = onGreen.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (next != null) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("dan naar", color = onGreen.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                            NodeBadge(next.ref, size = 42.dp, fontSize = 17.sp, fill = Color.Transparent, textColor = onGreen, border = onGreen)
+                        }
+                    }
+                }
             }
             else -> {
                 val next = info.next?.let { track.knooppunten[it] }
@@ -290,21 +319,25 @@ private fun BottomPanel(ui: NavigateUiState, onClose: () -> Unit) {
     }
 }
 
+/** Rond vlak met een pijl die [direction] graden met de klok mee vanaf boven wijst. */
 @Composable
-private fun OffRouteBanner(offset: Double, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = OrangeContainer,
-        contentColor = OnOrangeContainer,
-        shadowElevation = 3.dp,
-        border = androidx.compose.foundation.BorderStroke(1.5.dp, Orange),
+private fun DirectionBadge(direction: Float, size: Dp, fill: Color, arrowColor: Color) {
+    Box(
+        Modifier.size(size).background(fill, CircleShape).semantics { contentDescription = "Richting naar de route" },
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            "Je bent van de route af · ${formatDistance(offset)}",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.titleSmall,
-        )
+        Canvas(Modifier.size(size * 0.6f).rotate(direction)) {
+            val w = this.size.width
+            val h = this.size.height
+            val arrow = Path().apply {
+                moveTo(w / 2, 0f)
+                lineTo(w * 0.86f, h * 0.9f)
+                lineTo(w / 2, h * 0.7f)
+                lineTo(w * 0.14f, h * 0.9f)
+                close()
+            }
+            drawPath(arrow, arrowColor)
+        }
     }
 }
 

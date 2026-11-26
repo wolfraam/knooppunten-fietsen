@@ -120,12 +120,76 @@ class RouteTrackTest {
         p.update(Fix(52.0, lonAt(-400.0))) // 400 m vóór het begin
         assertFalse(p.onRoute)
         assertEquals(0.0, p.along!!, 1.0)
-        val info = straight.approachInfo(p.offset)
+        val r = p.rejoin!!
+        assertEquals(0.0, r.along, 1.0)
+        val info = straight.rejoinInfo(r)
         assertEquals(0, info.next)
         assertEquals(1, info.afterNext)
         assertEquals(3, info.remainingNodes)
         assertEquals(400.0, info.distanceToNext, 5.0)
         assertEquals(2400.0, info.remainingDistance, 15.0)
+    }
+
+    @Test
+    fun offRouteLeadsBackToNearestPointAhead() {
+        val p = RouteProgress(straight)
+        p.update(Fix(52.0, lonAt(600.0)))
+        assertNull(p.rejoin)
+        p.update(Fix(52.002, lonAt(650.0))) // ~220 m naar het noorden
+        val r = p.rejoin!!
+        // Iets vóór de loodrechte voet (overslaan telt mee), niet terug naar waar je eraf ging.
+        assertTrue(r.along in 580.0..650.0)
+        assertEquals(52.0, r.lat, 1e-4)
+        assertEquals(225.0, r.distance, 10.0)
+        val info = straight.rejoinInfo(r)
+        assertEquals(1, info.next)
+        assertEquals(r.distance + 1000.0 - r.along, info.distanceToNext, 5.0)
+        assertEquals(r.distance + 2000.0 - r.along, info.remainingDistance, 15.0)
+        // Terug op de route: geen terugkeerpunt meer.
+        p.update(Fix(52.0, lonAt(700.0)))
+        assertTrue(p.onRoute)
+        assertNull(p.rejoin)
+    }
+
+    @Test
+    fun rejoinNeverGoesBehindWhereYouLeft() {
+        val p = RouteProgress(straight)
+        p.update(Fix(52.0, lonAt(1200.0)))
+        p.update(Fix(52.002, lonAt(1000.0))) // naar linksboven, terug langs de route
+        val r = p.rejoin!!
+        assertEquals(1200.0, r.along, 10.0)
+        // Knooppunt 2 (1000 m) is al gepasseerd: het volgende is knooppunt 3.
+        assertEquals(2, straight.rejoinInfo(r).next)
+    }
+
+    @Test
+    fun rejoinDoesNotSkipLongStretchForSlightlyCloserPart() {
+        // U-vorm: 2 km naar het oosten, 300 m naar het noorden en 2 km terug naar het westen.
+        val north = 52.0 + 300.0 / 111_195.0
+        val n = KnooppuntNetwork.parse(
+            sequenceOf(
+                "N,1,1,52.0,5.0", "N,3,3,52.0,${lonAt(2000.0)}",
+                "N,5,5,$north,${lonAt(2000.0)}", "N,6,6,$north,5.0",
+                "E,1,3", "E,3,5", "E,5,6",
+            )
+        )
+        val u = RouteTrack.build(n, listOf(1L, 3L, 5L, 6L))!!
+        // 200 m ten noorden van de heenweg, 100 m van de terugweg (die pas na ~4 km komt).
+        val r = u.rejoin(52.0 + 200.0 / 111_195.0, lonAt(300.0), from = 300.0)!!
+        assertTrue(r.along < 400.0)
+        assertEquals(52.0, r.lat, 1e-4)
+        // Van de route af bij 1800 m en hierheen teruggefietst: dan is de terugweg wel het beste.
+        val later = u.rejoin(52.0 + 200.0 / 111_195.0, lonAt(300.0), from = 1800.0)!!
+        assertTrue(later.along > 3000.0)
+    }
+
+    @Test
+    fun rejoinAtEndPointsToLastNode() {
+        val r = straight.rejoin(52.002, lonAt(2100.0), from = 1900.0)!!
+        assertEquals(straight.length, r.along, 1.0)
+        val info = straight.rejoinInfo(r)
+        assertEquals(2, info.next)
+        assertEquals(1, info.remainingNodes)
     }
 
     @Test

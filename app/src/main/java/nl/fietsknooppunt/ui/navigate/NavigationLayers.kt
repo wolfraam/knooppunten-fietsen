@@ -5,11 +5,13 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import nl.fietsknooppunt.navigation.Fix
+import nl.fietsknooppunt.navigation.Rejoin
 import nl.fietsknooppunt.navigation.RouteTrack
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression.coalesce
 import org.maplibre.android.style.expressions.Expression.eq
 import org.maplibre.android.style.expressions.Expression.exponential
+import org.maplibre.android.style.expressions.Expression.geometryType
 import org.maplibre.android.style.expressions.Expression.get
 import org.maplibre.android.style.expressions.Expression.has
 import org.maplibre.android.style.expressions.Expression.interpolate
@@ -33,6 +35,7 @@ import org.maplibre.android.style.layers.PropertyFactory.iconRotate
 import org.maplibre.android.style.layers.PropertyFactory.iconRotationAlignment
 import org.maplibre.android.style.layers.PropertyFactory.lineCap
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
 import org.maplibre.android.style.layers.PropertyFactory.lineJoin
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.layers.PropertyFactory.textAllowOverlap
@@ -64,6 +67,7 @@ class NavigationLayers(
     private val routeSource = GeoJsonSource(ROUTE)
     private val nodeSource = GeoJsonSource(NODES)
     private val positionSource = GeoJsonSource(POSITION)
+    private val rejoinSource = GeoJsonSource(REJOIN)
 
     // Alleen opnieuw opbouwen wat echt veranderd is: het traject is de duurste bron.
     private var routeDrawn = false
@@ -74,6 +78,7 @@ class NavigationLayers(
         style.addSource(routeSource)
         style.addSource(nodeSource)
         style.addSource(positionSource)
+        style.addSource(rejoinSource)
         style.addImage(ARROW, arrowBitmap())
         style.addImage(DOT, dotBitmap())
 
@@ -84,6 +89,24 @@ class NavigationLayers(
         // Het komende deel boven het gereden deel: bij heen-en-terug over dezelfde weg telt wat nog komt.
         style.addLayer(routeLine("route-todo-rand", WHITE, 10f).withFilter(todo))
         style.addLayer(routeLine("route-todo", GREEN, 6f).withFilter(todo))
+
+        // Naast de route: stippellijn hemelsbreed naar het terugkeerpunt, met een stip op de route.
+        style.addLayer(
+            LineLayer("terug-lijn", REJOIN).withFilter(eq(geometryType(), literal("LineString"))).withProperties(
+                lineColor(ORANGE),
+                lineWidth(4f),
+                lineCap(Property.LINE_CAP_BUTT),
+                lineDasharray(arrayOf(1.5f, 1.2f)),
+            ),
+        )
+        style.addLayer(
+            CircleLayer("terug-punt", REJOIN).withFilter(eq(geometryType(), literal("Point"))).withProperties(
+                circleRadius(7f),
+                circleColor(ORANGE),
+                circleStrokeColor(WHITE),
+                circleStrokeWidth(2.5f),
+            ),
+        )
 
         // Eerst de gepasseerde knooppunten, dan de komende, het volgende bovenop.
         addNodeLayers(PASSED, radius = 10f, color = GREY, textSize = 10f)
@@ -120,7 +143,7 @@ class NavigationLayers(
                 iconIgnorePlacement(true),
             ),
         )
-        update(along = null, position = null, heading = null, next = null)
+        update(along = null, position = null, heading = null, next = null, rejoin = null)
     }
 
     private fun routeLine(id: String, color: Int, width: Float) = LineLayer(id, ROUTE).withProperties(
@@ -154,9 +177,10 @@ class NavigationLayers(
 
     /**
      * Werkt de lagen bij. [along] is de afstand langs het traject (null zolang er geen positie is),
-     * [heading] de rijrichting vanaf noord (null: stip in plaats van pijl), [next] het volgende knooppunt.
+     * [heading] de rijrichting vanaf noord (null: stip in plaats van pijl), [next] het volgende knooppunt,
+     * [rejoin] het terugkeerpunt als je naast de route zit.
      */
-    fun update(along: Double?, position: Fix?, heading: Float?, next: Int?) {
+    fun update(along: Double?, position: Fix?, heading: Float?, next: Int?, rejoin: Rejoin?) {
         val last = drawnAlong
         val routeChanged = !routeDrawn || (along == null) != (last == null) ||
             (along != null && last != null && abs(along - last) >= ROUTE_STEP_M)
@@ -171,6 +195,18 @@ class NavigationLayers(
             drawnNodes = nodes
         }
         positionSource.setGeoJson(positionFeatures(position, heading))
+        rejoinSource.setGeoJson(rejoinFeatures(position, rejoin))
+    }
+
+    private fun rejoinFeatures(fix: Fix?, rejoin: Rejoin?): FeatureCollection {
+        if (fix == null || rejoin == null) return FeatureCollection.fromFeatures(emptyList())
+        val target = Point.fromLngLat(rejoin.lon, rejoin.lat)
+        return FeatureCollection.fromFeatures(
+            listOf(
+                Feature.fromGeometry(LineString.fromLngLats(listOf(Point.fromLngLat(fix.lon, fix.lat), target))),
+                Feature.fromGeometry(target),
+            ),
+        )
     }
 
     private fun routeFeatures(along: Double?): FeatureCollection {
@@ -274,6 +310,7 @@ class NavigationLayers(
         const val ROUTE = "nav-route"
         const val NODES = "nav-knooppunten"
         const val POSITION = "nav-positie"
+        const val REJOIN = "nav-terug"
         const val ARROW = "nav-pijl"
         const val DOT = "nav-stip"
 

@@ -11,6 +11,7 @@ import nl.fietsknooppunt.data.KnooppuntRepository
 import nl.fietsknooppunt.data.RouteDao
 import nl.fietsknooppunt.navigation.Fix
 import nl.fietsknooppunt.navigation.NavInfo
+import nl.fietsknooppunt.navigation.Rejoin
 import nl.fietsknooppunt.navigation.RouteProgress
 import nl.fietsknooppunt.navigation.RouteTrack
 
@@ -25,6 +26,10 @@ data class NavigateUiState(
     val onRoute: Boolean = false,
     /** Afstand tot het traject. */
     val offset: Double = 0.0,
+    /** Naast de route: het punt om naar terug te gaan. */
+    val rejoin: Rejoin? = null,
+    /** Al eens op de route geweest (anders nog op weg naar de route). */
+    val started: Boolean = false,
     /** Rijrichting in graden vanaf noord. */
     val heading: Float? = null,
     val info: NavInfo? = null,
@@ -67,8 +72,9 @@ class NavigateViewModel(
         p.update(fix)
         val along = p.along ?: return
         val track = p.track
-        val approaching = p.startAlong == null && along < RouteTrack.PASSED_M
-        val info = if (approaching) track.approachInfo(p.offset) else track.info(along)
+        // Naast de route: knooppunten en afstanden via het terugkeerpunt.
+        val rejoin = p.rejoin
+        val info = if (rejoin != null) track.rejoinInfo(rejoin) else track.info(along)
         _state.update { old ->
             // Op de route de richting van het traject (rustig, ook stilstaand); ernaast die van het toestel.
             val heading = (if (p.onRoute) track.bearingAt(along) else null) ?: gpsBearing ?: old.heading
@@ -78,6 +84,8 @@ class NavigateViewModel(
                 along = along,
                 onRoute = p.onRoute,
                 offset = p.offset,
+                rejoin = rejoin,
+                started = p.startAlong != null,
                 heading = heading,
                 info = info,
                 arrived = arrived,

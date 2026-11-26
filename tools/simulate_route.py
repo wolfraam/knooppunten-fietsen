@@ -136,6 +136,35 @@ def find_nodes(nodes, numbers, near):
     return chosen
 
 
+def full_route(nodes, paths, neighbours, chosen):
+    """Volledige rij knooppunten, met tussenliggende als twee gekozen niet direct verbonden zijn."""
+    route = [chosen[0]]
+    for a, b in zip(chosen, chosen[1:]):
+        if b in neighbours.get(a, ()):
+            route.append(b)
+            continue
+        via = shortest_route(nodes, paths, neighbours, a, b)
+        if via is None:
+            sys.exit(f"Geen verbinding tussen {nodes[a][0]} en {nodes[b][0]}.")
+        route += via[1:]
+    return route
+
+
+def route_points(nodes, paths, route):
+    """Het traject over de weg langs alle knooppunten van `route`."""
+    points = [nodes[route[0]][1:]]
+    for a, b in zip(route, route[1:]):
+        points += path_between(nodes, paths, a, b)[1:]
+    return points
+
+
+def print_route(nodes, route, length, extra=""):
+    print("Route: " + " → ".join(nodes[n][0] for n in route) + f"  ({length / 1000:.2f} km{extra})")
+    for n in route:
+        num, lat, lon = nodes[n]
+        print(f"  knooppunt {num:>3}: {lat:.6f}, {lon:.6f}  (osm {n})")
+
+
 def resample(points, step_m):
     """Punten om de `step_m` meter langs de lijn, plus het eindpunt."""
     out = [points[0]]
@@ -173,10 +202,20 @@ def send(adb, lat, lon):
                  "Draait de emulator? (`adb devices`)")
 
 
+def hold(adb, lat, lon, seconds, interval):
+    """Blijf `seconds` seconden op één plek staan (elke `interval` s een fix)."""
+    deadline = time.monotonic() + seconds
+    while True:
+        send(adb, lat, lon)
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(min(interval, max(0.0, deadline - time.monotonic())))
+
+
 def write_gpx(path, points, interval):
     start = time.time()
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',
-             '<gpx version="1.1" creator="fietsknooppunt simulate_route" xmlns="http://www.topografix.com/GPX/1/1">',
+             '<gpx version="1.1" creator="fietsknooppunt" xmlns="http://www.topografix.com/GPX/1/1">',
              "<trk><trkseg>"]
     for i, (lat, lon) in enumerate(points):
         t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start + i * interval))
@@ -204,30 +243,14 @@ def main():
     nodes, paths, neighbours = load_network()
     chosen = find_nodes(nodes, args.knooppunten, near)
 
-    # Volledige rij knooppunten (met tussenliggende als twee gekozen niet direct verbonden zijn).
-    route = [chosen[0]]
-    for a, b in zip(chosen, chosen[1:]):
-        if b in neighbours.get(a, ()):
-            route.append(b)
-            continue
-        via = shortest_route(nodes, paths, neighbours, a, b)
-        if via is None:
-            sys.exit(f"Geen verbinding tussen {nodes[a][0]} en {nodes[b][0]}.")
-        route += via[1:]
-
-    points = [nodes[route[0]][1:]]
-    for a, b in zip(route, route[1:]):
-        points += path_between(nodes, paths, a, b)[1:]
+    route = full_route(nodes, paths, neighbours, chosen)
+    points = route_points(nodes, paths, route)
 
     speed_ms = args.snelheid / 3.6
     samples = resample(points, speed_ms * args.interval)
     length = track_length(points)
-    print("Route: " + " → ".join(nodes[n][0] for n in route) +
-          f"  ({length / 1000:.2f} km, {len(samples)} posities, "
-          f"~{length / speed_ms / 60:.1f} min bij {args.snelheid:g} km/u)")
-    for n in route:
-        num, lat, lon = nodes[n]
-        print(f"  knooppunt {num:>3}: {lat:.6f}, {lon:.6f}  (osm {n})")
+    print_route(nodes, route, length, f", {len(samples)} posities, "
+                f"~{length / speed_ms / 60:.1f} min bij {args.snelheid:g} km/u")
 
     if args.gpx:
         write_gpx(args.gpx, samples, args.interval)
@@ -240,13 +263,7 @@ def main():
 
     adb = find_adb()
     print(f"Startpositie ({args.wacht:g} s stilstaan)… Ctrl+C stopt.")
-    lat0, lon0 = samples[0]
-    deadline = time.monotonic() + args.wacht
-    while True:
-        send(adb, lat0, lon0)
-        if time.monotonic() >= deadline:
-            break
-        time.sleep(min(args.interval, max(0.0, deadline - time.monotonic())))
+    hold(adb, *samples[0], args.wacht, args.interval)
 
     next_at = time.monotonic()
     try:

@@ -3,15 +3,23 @@ package nl.fietsknooppunt.navigation
 import nl.fietsknooppunt.data.Knooppunt
 import nl.fietsknooppunt.data.KnooppuntNetwork
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** Een plek op het traject: [along] meter vanaf het begin, [offset] meter ernaast. */
 data class TrackMatch(val along: Double, val offset: Double)
+
+/**
+ * Punt om terug op de route te komen: [along] meter langs het traject, op ([lat], [lon]),
+ * [distance] meter hemelsbreed van de fietser.
+ */
+data class Rejoin(val along: Double, val lat: Double, val lon: Double, val distance: Double)
 
 /** Een gemeten positie; [accuracy] in meters. */
 data class Fix(val lat: Double, val lon: Double, val accuracy: Double = 0.0)
@@ -110,16 +118,63 @@ class RouteTrack private constructor(
     }
 
     /**
-     * Op weg naar het begin van de route (nog niet op het traject geweest, dichtstbij is het
-     * eerste knooppunt): dat knooppunt is het volgende, op [offset] meter hemelsbreed.
+     * Waar de fietser die naast de route zit het best terug kan komen, vanaf [from] meter langs het
+     * traject (wat daarvoor ligt is al gefietst). Gekozen wordt het punt met de laagste
+     * `afstand hemelsbreed + SKIP_WEIGHT × overgeslagen meters`: meestal het dichtstbijzijnde punt,
+     * maar een stuk route verderop dat iets dichterbij ligt is het niet waard om ervoor over te slaan.
      */
-    fun approachInfo(offset: Double): NavInfo = NavInfo(
-        next = 0,
-        distanceToNext = offset,
-        afterNext = 1.takeIf { it < knooppunten.size },
-        remainingNodes = knooppunten.size,
-        remainingDistance = length + offset,
-    )
+    fun rejoin(lat: Double, lon: Double, from: Double): Rejoin? {
+        val start = from.coerceIn(0.0, length)
+        if (vertexCount == 1 || start >= length) {
+            val (pLat, pLon) = pointAt(start)
+            return Rejoin(start, pLat, pLon, KnooppuntNetwork.distance(lat, lon, pLat, pLon))
+        }
+        val kx = cos(Math.toRadians(lat)) * METERS_PER_DEGREE
+        // Bij een stuk met hellingsgewicht w ligt het minimum w·h/√(1−w²) vóór de loodrechte voet.
+        val lead = SKIP_WEIGHT / sqrt(1 - SKIP_WEIGHT * SKIP_WEIGHT)
+        var best: Rejoin? = null
+        var bestCost = Double.POSITIVE_INFINITY
+        for (j in 0 until vertexCount - 1) {
+            if (along[j + 1] <= start) continue
+            val span = along[j + 1] - along[j]
+            if (span <= 0.0) continue
+            // Alleen het deel van het stuk vanaf [start].
+            val t0 = ((start - along[j]) / span).coerceIn(0.0, 1.0)
+            val ax = (lon(j) - lon) * kx
+            val ay = (lat(j) - lat) * METERS_PER_DEGREE
+            val dx = (lon(j + 1) - lon) * kx - ax
+            val dy = (lat(j + 1) - lat) * METERS_PER_DEGREE - ay
+            val len = hypot(dx, dy)
+            val t = if (len == 0.0) t0 else {
+                val foot = -(ax * dx + ay * dy) / (len * len)
+                val h = abs(ax * dy - ay * dx) / len
+                (foot - lead * h / len).coerceIn(t0, 1.0)
+            }
+            val distance = hypot(ax + t * dx, ay + t * dy)
+            val at = along[j] + t * span
+            val cost = distance + SKIP_WEIGHT * (at - start)
+            if (cost < bestCost) {
+                bestCost = cost
+                best = Rejoin(at, lat(j) + t * (lat(j + 1) - lat(j)), lon(j) + t * (lon(j + 1) - lon(j)), distance)
+            }
+        }
+        return best
+    }
+
+    /**
+     * Wat er nog komt als je via [r] terug op de route gaat. Een knooppunt vlak vóór het
+     * terugkeerpunt telt nog mee: daar ga je in de praktijk langs.
+     */
+    fun rejoinInfo(r: Rejoin): NavInfo {
+        val next = nodeAlong.indices.firstOrNull { nodeAlong[it] >= r.along - PASSED_M }
+        return NavInfo(
+            next = next,
+            distanceToNext = next?.let { r.distance + (nodeAlong[it] - r.along).coerceAtLeast(0.0) } ?: r.distance,
+            afterNext = next?.let { it + 1 }?.takeIf { it < knooppunten.size },
+            remainingNodes = next?.let { knooppunten.size - it } ?: 0,
+            remainingDistance = r.distance + (length - r.along).coerceAtLeast(0.0),
+        )
+    }
 
     companion object {
         private const val METERS_PER_DEGREE = 111_195.0
@@ -127,6 +182,8 @@ class RouteTrack private constructor(
         private const val AMBIGUITY_M = 15.0
         /** Zo dicht bij een knooppunt geldt het als gepasseerd en wordt het knooppunt erna 'volgende'. */
         const val PASSED_M = 15.0
+        /** Hoe zwaar overgeslagen route telt bij het kiezen van het terugkeerpunt (per meter). */
+        private const val SKIP_WEIGHT = 0.25
 
         /** Het traject langs [nodeIds]; null als geen enkel knooppunt bekend is. */
         fun build(network: KnooppuntNetwork, nodeIds: List<Long>): RouteTrack? {
@@ -201,6 +258,9 @@ class RouteProgress(val track: RouteTrack) {
     /** Waar de fietser voor het eerst op de route was, om de gefietste afstand te bepalen. */
     var startAlong: Double? = null
         private set
+    /** Naast de route: waar je het best terug kunt komen. Op de route null. */
+    var rejoin: Rejoin? = null
+        private set
 
     fun update(fix: Fix) {
         // Bij een onnauwkeurige positie niet te snel 'van de route af' melden.
@@ -220,12 +280,15 @@ class RouteProgress(val track: RouteTrack) {
             offset = any.offset
             onRoute = false
         }
+        // Terug naar de route vanaf waar je eraf ging (of, nog niet op de route geweest, vanaf het dichtstbijzijnde punt).
+        rejoin = if (onRoute) null else along?.let { track.rejoin(fix.lat, fix.lon, it) }
     }
 
     private fun accept(m: TrackMatch, onRoute: Boolean) {
         along = m.along
         offset = m.offset
         this.onRoute = onRoute
+        if (onRoute) rejoin = null
         if (onRoute && startAlong == null) startAlong = m.along
     }
 

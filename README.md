@@ -21,8 +21,14 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
     te gaan zijn.
   - De navigatie begint bij het punt van de route dat het dichtst bij je is;
     ben je nog op weg naar het begin, dan is het eerste knooppunt het volgende.
-  - Meer dan ~50 m van de route: een melding met de afstand tot de route. De
-    route zelf verandert niet.
+  - Meer dan ~50 m van de route: het bovenpaneel wordt oranje en wijst je terug
+    naar de route, met een pijl en de afstand hemelsbreed tot het
+    terugkeerpunt, en welk knooppunt daarna komt. Op de kaart loopt een
+    oranje stippellijn naar dat punt en zoomt de kaart zo ver uit dat het in
+    beeld is. Het terugkeerpunt is het dichtstbijzijnde punt van de route
+    vanaf waar je eraf ging; een stuk verderop dat maar iets dichterbij ligt
+    wint niet (overgeslagen route telt mee). Er is geen wegennet aan boord,
+    dus de stippellijn is hemelsbreed, niet over de weg.
   - De kaart volgt je en draait mee met de rijrichting; het kompas zet hem
     noord boven. Na verschuiven brengt de locatieknop je terug.
   - Het scherm blijft aan; met het scherm uit of in een andere app loopt de
@@ -45,6 +51,21 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
 ./gradlew testDebugUnitTest      # unit tests
 ./gradlew installDebug           # installeren op een aangesloten toestel
 ```
+
+## Navigatie testen in de emulator
+
+Beide scripts sturen nep-GPS naar de emulator (`adb emu geo fix`); `--droog`
+toont alleen de posities, `--help` geeft alle opties.
+
+```sh
+python3 tools/simulate_route.py 55 31          # rit langs knooppunt 55 en 31 (Hilversum)
+python3 tools/simulate_detour.py 55 31         # rit, 250 m van de route af, terug en verder
+python3 tools/simulate_detour.py 55 31 --kant links --uit 400 --parallel 600
+```
+
+`simulate_detour.py` volgt op de terugweg het terugkeerpunt zoals de app het
+berekent, en toont per positie wat de app hoort te laten zien
+("230 m terug naar de route, dan naar 31").
 
 ## Knooppuntdata bijwerken
 

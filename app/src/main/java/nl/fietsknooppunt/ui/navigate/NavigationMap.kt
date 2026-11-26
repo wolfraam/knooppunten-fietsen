@@ -23,6 +23,8 @@ import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import nl.fietsknooppunt.navigation.Fix
+import nl.fietsknooppunt.navigation.Rejoin
 import nl.fietsknooppunt.navigation.RouteTrack
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -34,6 +36,10 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.log2
+import kotlin.math.sin
 
 /**
  * Kaart tijdens het navigeren: vectorkaart van PDOK via MapLibre, zodat straatnamen rechtop
@@ -72,6 +78,8 @@ fun NavigationMap(
     val scaling = remember { booleanArrayOf(false) }
     /** Bij de eerste positie en bij opnieuw volgen inzoomen als de kaart ver uitgezoomd staat. */
     val zoomInOnFollow = remember { booleanArrayOf(true) }
+    /** Zelf gezoomd terwijl je naast de route zit: dan alleen nog uitzoomen als het terugkeerpunt buiten beeld valt. */
+    val zoomedOffRoute = remember { booleanArrayOf(false) }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -110,7 +118,10 @@ fun NavigationMap(
                 override fun onMoveEnd(detector: MoveGestureDetector) = Unit
             })
             m.addOnScaleListener(object : MapLibreMap.OnScaleListener {
-                override fun onScaleBegin(detector: StandardScaleGestureDetector) { scaling[0] = true }
+                override fun onScaleBegin(detector: StandardScaleGestureDetector) {
+                    scaling[0] = true
+                    zoomedOffRoute[0] = true
+                }
                 override fun onScale(detector: StandardScaleGestureDetector) = Unit
                 override fun onScaleEnd(detector: StandardScaleGestureDetector) { scaling[0] = false }
             })
@@ -144,7 +155,7 @@ fun NavigationMap(
         m.animateCamera(CameraUpdateFactory.bearingTo(targetBearing(headingUp, ui.heading, m)), ANIMATION_MS)
     }
 
-    LaunchedEffect(map, ui.position, ui.heading, follow, headingUp) {
+    LaunchedEffect(map, ui.position, ui.heading, follow, headingUp, ui.rejoin) {
         if (!follow) {
             // De gebruiker kijkt rond; bij weer volgen (knop "Volg mijn positie") opnieuw inzoomen.
             zoomInOnFollow[0] = true
@@ -154,21 +165,33 @@ fun NavigationMap(
         val pos = ui.position ?: return@LaunchedEffect
         if (mapView.height == 0 || scaling[0]) return@LaunchedEffect
         val current = m.cameraPosition
-        val zoom = if (zoomInOnFollow[0]) maxOf(current.zoom, FOLLOW_ZOOM) else current.zoom
-        zoomInOnFollow[0] = false
+        val bearing = targetBearing(headingUp, ui.heading, m)
+        val rejoin = ui.rejoin
+        val zoom = if (rejoin != null) {
+            // Naast de route: zo ver uitzoomen dat het terugkeerpunt in beeld is; terug op de route weer inzoomen.
+            val density = context.resources.displayMetrics.density
+            val fit = fitZoom(pos, rejoin, bearing, mapView.width / density, mapView.height / density)
+            zoomInOnFollow[0] = true
+            if (zoomedOffRoute[0]) minOf(current.zoom, fit) else fit
+        } else {
+            zoomedOffRoute[0] = false
+            val z = if (zoomInOnFollow[0]) maxOf(current.zoom, FOLLOW_ZOOM) else current.zoom
+            zoomInOnFollow[0] = false
+            z
+        }
         // Eigen positie op ~70% van de hoogte: meer zicht op wat komt.
         val top = mapView.height * 0.4
         val camera = CameraPosition.Builder(current)
             .target(LatLng(pos.lat, pos.lon))
             .zoom(zoom)
-            .bearing(targetBearing(headingUp, ui.heading, m))
+            .bearing(bearing)
             .padding(0.0, top, 0.0, 0.0)
             .build()
         m.animateCamera(CameraUpdateFactory.newCameraPosition(camera), ANIMATION_MS)
     }
 
-    LaunchedEffect(layers, ui.along, ui.position, ui.heading, ui.info?.next) {
-        layers?.update(ui.along, ui.position, ui.heading, ui.info?.next)
+    LaunchedEffect(layers, ui.along, ui.position, ui.heading, ui.info?.next, ui.rejoin) {
+        layers?.update(ui.along, ui.position, ui.heading, ui.info?.next, ui.rejoin)
     }
 
     Box(modifier) {
@@ -185,6 +208,28 @@ fun NavigationMap(
     }
 }
 
+/**
+ * Zoomniveau waarop [rejoin] nog in beeld is met de eigen positie op 70% van de hoogte van een
+ * kaart van [widthDp] × [heightDp], gedraaid naar [bearing]. Hooguit [FOLLOW_ZOOM], minstens [MIN_FIT_ZOOM].
+ */
+private fun fitZoom(pos: Fix, rejoin: Rejoin, bearing: Double, widthDp: Float, heightDp: Float): Double {
+    if (widthDp <= 0f || heightDp <= 0f || rejoin.distance <= 0.0) return FOLLOW_ZOOM
+    // Richting op het scherm: 0 = omhoog, met de klok mee.
+    val angle = Math.toRadians(RouteTrack.bearing(pos.lat, pos.lon, rejoin.lat, rejoin.lon) - bearing)
+    val dx = sin(angle)
+    val dy = -cos(angle)
+    // Ruimte (dp) vanaf de eigen positie tot de rand in die richting, met marge.
+    val x = widthDp / 2.0
+    val y = heightDp * 0.7
+    val toX = if (abs(dx) < 1e-6) Double.POSITIVE_INFINITY else (if (dx > 0) widthDp - x else x) / abs(dx)
+    val toY = if (abs(dy) < 1e-6) Double.POSITIVE_INFINITY else (if (dy > 0) heightDp - y else y) / abs(dy)
+    val room = (minOf(toX, toY) - FIT_MARGIN_DP).coerceAtLeast(FIT_MARGIN_DP)
+    // MapLibre: meters per dp op zoom z = omtrek·cos(lat) / (512·2^z).
+    val metersPerDp = rejoin.distance / room
+    val zoom = log2(EARTH_CIRCUMFERENCE * cos(Math.toRadians(pos.lat)) / (512.0 * metersPerDp))
+    return zoom.coerceIn(MIN_FIT_ZOOM, FOLLOW_ZOOM)
+}
+
 /** Rijrichting boven (als die bekend is), anders noord boven. */
 private fun targetBearing(headingUp: Boolean, heading: Float?, map: MapLibreMap): Double =
     if (headingUp) heading?.toDouble() ?: map.cameraPosition.bearing else 0.0
@@ -198,3 +243,7 @@ private const val MIN_ZOOM = 6.0
 private const val MAX_ZOOM = 18.5
 private const val FOLLOW_ZOOM = 15.5
 private const val ANIMATION_MS = 800
+/** Verder dan dit zoomt de kaart niet vanzelf uit om het terugkeerpunt te tonen. */
+private const val MIN_FIT_ZOOM = 12.0
+private const val FIT_MARGIN_DP = 40.0
+private const val EARTH_CIRCUMFERENCE = 40_075_016.686
