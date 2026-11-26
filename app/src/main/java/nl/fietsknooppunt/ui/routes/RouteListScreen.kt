@@ -14,6 +14,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -65,7 +66,7 @@ class RouteListViewModel(private val dao: RouteDao, knooppunten: KnooppuntReposi
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RouteListScreen(viewModel: RouteListViewModel, onOpen: (Long) -> Unit) {
+fun RouteListScreen(viewModel: RouteListViewModel, onOpen: (Long) -> Unit, onNavigate: (Long) -> Unit) {
     val routes by viewModel.routes.collectAsStateWithLifecycle()
     Scaffold(
         topBar = { TopAppBar(title = { Text("Mijn routes") }) },
@@ -92,14 +93,16 @@ fun RouteListScreen(viewModel: RouteListViewModel, onOpen: (Long) -> Unit) {
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(list, key = { it.id }) { route -> RouteCard(route, onClick = { onOpen(route.id) }) }
+                items(list, key = { it.id }) { route ->
+                    RouteCard(route, onClick = { onOpen(route.id) }, onNavigate = { onNavigate(route.id) })
+                }
             }
         }
     }
 }
 
 @Composable
-private fun RouteCard(route: RouteSummary, onClick: () -> Unit) {
+private fun RouteCard(route: RouteSummary, onClick: () -> Unit, onNavigate: () -> Unit) {
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
@@ -117,6 +120,11 @@ private fun RouteCard(route: RouteSummary, onClick: () -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (route.count >= 2) {
+                FilledTonalIconButton(onClick = onNavigate) {
+                    Icon(painterResource(R.drawable.ic_navigation), contentDescription = "Navigeer ${route.name}")
+                }
             }
             Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }

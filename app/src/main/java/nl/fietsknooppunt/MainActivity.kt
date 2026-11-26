@@ -18,6 +18,8 @@ import nl.fietsknooppunt.ui.edit.EditNodesScreen
 import nl.fietsknooppunt.ui.edit.EditNodesViewModel
 import nl.fietsknooppunt.ui.name.EditNameScreen
 import nl.fietsknooppunt.ui.name.EditNameViewModel
+import nl.fietsknooppunt.ui.navigate.NavigateScreen
+import nl.fietsknooppunt.ui.navigate.NavigateViewModel
 import nl.fietsknooppunt.ui.route.RouteDetailScreen
 import nl.fietsknooppunt.ui.route.RouteDetailViewModel
 import nl.fietsknooppunt.ui.routes.RouteListScreen
@@ -46,7 +48,11 @@ private fun AppNavigation() {
             val vm: RouteListViewModel = viewModel(factory = viewModelFactory {
                 initializer { RouteListViewModel(dao, app.knooppunten) }
             })
-            RouteListScreen(vm, onOpen = { id -> nav.navigate("route/$id") })
+            RouteListScreen(
+                vm,
+                onOpen = { id -> nav.navigate("route/$id") },
+                onNavigate = { id -> nav.navigate("route/$id/navigeren") },
+            )
         }
         composable("route/{id}", arguments = idArg) { entry ->
             val id = entry.arguments!!.getLong("id")
@@ -58,6 +64,7 @@ private fun AppNavigation() {
                 onBack = { nav.popBackStack() },
                 onEditName = { nav.navigate("route/$id/naam") },
                 onEditNodes = { nav.navigate("route/$id/knooppunten") },
+                onNavigate = { nav.navigate("route/$id/navigeren") },
             )
         }
         composable("route/{id}/naam", arguments = idArg) { entry ->
@@ -73,6 +80,13 @@ private fun AppNavigation() {
                 initializer { EditNodesViewModel(id, dao, app.knooppunten) }
             })
             EditNodesScreen(vm, onBack = { nav.popBackStack() })
+        }
+        composable("route/{id}/navigeren", arguments = idArg) { entry ->
+            val id = entry.arguments!!.getLong("id")
+            val vm: NavigateViewModel = viewModel(factory = viewModelFactory {
+                initializer { NavigateViewModel(id, dao, app.knooppunten) }
+            })
+            NavigateScreen(vm, onClose = { nav.popBackStack() })
         }
     }
 }

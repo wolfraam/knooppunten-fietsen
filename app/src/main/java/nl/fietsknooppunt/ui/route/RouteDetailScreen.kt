@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -75,6 +77,7 @@ fun RouteDetailScreen(
     onBack: () -> Unit,
     onEditName: () -> Unit,
     onEditNodes: () -> Unit,
+    onNavigate: () -> Unit,
 ) {
     val route by viewModel.route.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf(false) }
@@ -131,6 +134,21 @@ fun RouteDetailScreen(
                 FilledTonalButton(onClick = onEditNodes, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                     Text("Knooppunten bewerken")
                 }
+            }
+            Button(
+                onClick = onNavigate,
+                enabled = r.refs.size >= 2,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, modifier = Modifier.size(20.dp))
+                Text("Navigeren", modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
+            }
+            if (r.refs.size < 2) {
+                Text(
+                    "Voeg minstens twee knooppunten toe om te kunnen navigeren.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

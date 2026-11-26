@@ -14,6 +14,19 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
   - Knooppunten die verbonden zijn met het vorige punt krijgen een groene ring.
   - Verwijderen met de prullenbak, ongedaan maken via de knop rechtsboven.
   - Tik op een punt in de lijst om het op de kaart te tonen.
+- Een route navigeren (knop **Navigeren** op het routescherm, of het
+  navigatie-icoon in de routelijst):
+  - Bovenaan het volgende knooppunt met de afstand erheen (langs de route) en
+    het knooppunt daarna; onderaan het aantal knooppunten en de afstand die nog
+    te gaan zijn.
+  - De navigatie begint bij het punt van de route dat het dichtst bij je is;
+    ben je nog op weg naar het begin, dan is het eerste knooppunt het volgende.
+  - Meer dan ~50 m van de route: een melding met de afstand tot de route. De
+    route zelf verandert niet.
+  - De kaart volgt je en draait mee met de rijrichting; het kompas zet hem
+    noord boven. Na verschuiven brengt de locatieknop je terug.
+  - Het scherm blijft aan; met het scherm uit of in een andere app loopt de
+    navigatie niet door, maar pakt hij je positie weer op als je terugkomt.
 
 ## Techniek
 

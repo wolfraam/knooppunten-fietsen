@@ -1,0 +1,251 @@
+package nl.fietsknooppunt.navigation
+
+import nl.fietsknooppunt.data.Knooppunt
+import nl.fietsknooppunt.data.KnooppuntNetwork
+import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** Een plek op het traject: [along] meter vanaf het begin, [offset] meter ernaast. */
+data class TrackMatch(val along: Double, val offset: Double)
+
+/** Een gemeten positie; [accuracy] in meters. */
+data class Fix(val lat: Double, val lon: Double, val accuracy: Double = 0.0)
+
+/**
+ * Het traject van een route als één doorlopende lijn over de weg, met per hoekpunt de
+ * afstand vanaf het begin. Verbindingen zonder bekend pad lopen recht.
+ */
+class RouteTrack private constructor(
+    /** Hoekpunten als `[lat0, lon0, lat1, lon1, …]`. */
+    private val points: DoubleArray,
+    /** Afstand langs het traject tot elk hoekpunt, in meters. */
+    private val along: DoubleArray,
+    val knooppunten: List<Knooppunt>,
+    /** Afstand langs het traject tot elk knooppunt van [knooppunten]. */
+    val nodeAlong: DoubleArray,
+) {
+    val length: Double get() = along.last()
+    val vertexCount: Int get() = along.size
+
+    fun lat(i: Int): Double = points[2 * i]
+    fun lon(i: Int): Double = points[2 * i + 1]
+    fun alongAt(i: Int): Double = along[i]
+
+    /** Index van het laatste hoekpunt op of vóór [distance] meter. */
+    fun vertexBefore(distance: Double): Int {
+        val i = along.binarySearch(distance.coerceIn(0.0, length))
+        return (if (i >= 0) i else -i - 2).coerceIn(0, vertexCount - 1)
+    }
+
+    /** Het punt [distance] meter langs het traject, als `lat to lon`. */
+    fun pointAt(distance: Double): Pair<Double, Double> {
+        val i = vertexBefore(distance)
+        if (i >= vertexCount - 1) return lat(i) to lon(i)
+        val span = along[i + 1] - along[i]
+        val t = if (span <= 0.0) 0.0 else ((distance - along[i]) / span).coerceIn(0.0, 1.0)
+        return (lat(i) + t * (lat(i + 1) - lat(i))) to (lon(i) + t * (lon(i + 1) - lon(i)))
+    }
+
+    /** Rijrichting (graden vanaf noord, met de klok mee) rond [distance], of null op een traject zonder lengte. */
+    fun bearingAt(distance: Double): Float? {
+        if (length <= 0.0) return null
+        val from = (distance - 10.0).coerceIn(0.0, max(0.0, length - 1.0))
+        val to = (distance + 25.0).coerceIn(from + 1.0, length)
+        val (lat1, lon1) = pointAt(from)
+        val (lat2, lon2) = pointAt(to)
+        if (lat1 == lat2 && lon1 == lon2) return null
+        return bearing(lat1, lon1, lat2, lon2)
+    }
+
+    /**
+     * De plek op het traject die het best bij ([lat], [lon]) past, gezocht tussen [from] en [to]
+     * meter. Liggen meerdere stukken ongeveer even dichtbij (heen en terug over dezelfde weg, een
+     * rondje), dan wint het eerste stuk vanaf [preferFrom]; zo springt de voortgang niet vooruit.
+     */
+    fun match(
+        lat: Double,
+        lon: Double,
+        from: Double = Double.NEGATIVE_INFINITY,
+        to: Double = Double.POSITIVE_INFINITY,
+        preferFrom: Double = 0.0,
+    ): TrackMatch? {
+        if (vertexCount == 1) {
+            return TrackMatch(0.0, KnooppuntNetwork.distance(lat, lon, lat(0), lon(0)))
+        }
+        // Lokale vlakke benadering in meters rond het gezochte punt; ruim nauwkeurig genoeg.
+        val kx = cos(Math.toRadians(lat)) * METERS_PER_DEGREE
+        val candidates = ArrayList<TrackMatch>()
+        for (j in 0 until vertexCount - 1) {
+            if (along[j + 1] < from || along[j] > to) continue
+            val ax = (lon(j) - lon) * kx
+            val ay = (lat(j) - lat) * METERS_PER_DEGREE
+            val dx = (lon(j + 1) - lon) * kx - ax
+            val dy = (lat(j + 1) - lat) * METERS_PER_DEGREE - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 == 0.0) 0.0 else (-(ax * dx + ay * dy) / len2).coerceIn(0.0, 1.0)
+            val offset = hypot(ax + t * dx, ay + t * dy)
+            candidates.add(TrackMatch(along[j] + t * (along[j + 1] - along[j]), offset))
+        }
+        if (candidates.isEmpty()) return null
+        val best = candidates.minOf { it.offset }
+        val close = candidates.filter { it.offset <= best + AMBIGUITY_M }
+        return close.filter { it.along >= preferFrom }.minByOrNull { it.along } ?: close.minBy { it.offset }
+    }
+
+    /** Wat er vanaf [distance] meter langs het traject nog komt. */
+    fun info(distance: Double): NavInfo {
+        val next = nodeAlong.indices.firstOrNull { nodeAlong[it] > distance + PASSED_M }
+        return NavInfo(
+            next = next,
+            distanceToNext = next?.let { (nodeAlong[it] - distance).coerceAtLeast(0.0) } ?: 0.0,
+            afterNext = next?.let { it + 1 }?.takeIf { it < knooppunten.size },
+            remainingNodes = next?.let { knooppunten.size - it } ?: 0,
+            remainingDistance = (length - distance).coerceAtLeast(0.0),
+        )
+    }
+
+    /**
+     * Op weg naar het begin van de route (nog niet op het traject geweest, dichtstbij is het
+     * eerste knooppunt): dat knooppunt is het volgende, op [offset] meter hemelsbreed.
+     */
+    fun approachInfo(offset: Double): NavInfo = NavInfo(
+        next = 0,
+        distanceToNext = offset,
+        afterNext = 1.takeIf { it < knooppunten.size },
+        remainingNodes = knooppunten.size,
+        remainingDistance = length + offset,
+    )
+
+    companion object {
+        private const val METERS_PER_DEGREE = 111_195.0
+        /** Stukken die tot zoveel meter verder liggen dan het dichtstbijzijnde tellen als even dichtbij. */
+        private const val AMBIGUITY_M = 15.0
+        /** Zo dicht bij een knooppunt geldt het als gepasseerd en wordt het knooppunt erna 'volgende'. */
+        const val PASSED_M = 15.0
+
+        /** Het traject langs [nodeIds]; null als geen enkel knooppunt bekend is. */
+        fun build(network: KnooppuntNetwork, nodeIds: List<Long>): RouteTrack? {
+            val nodes = ArrayList<Knooppunt>()
+            for (id in nodeIds) {
+                val k = network[id] ?: continue
+                if (nodes.lastOrNull()?.id != k.id) nodes.add(k)
+            }
+            if (nodes.isEmpty()) return null
+
+            val pts = ArrayList<Double>()
+            val dist = ArrayList<Double>()
+            val nodeAlong = DoubleArray(nodes.size)
+            fun add(lat: Double, lon: Double) {
+                val d = if (dist.isEmpty()) 0.0 else {
+                    dist.last() + KnooppuntNetwork.distance(pts[pts.size - 2], pts[pts.size - 1], lat, lon)
+                }
+                pts.add(lat); pts.add(lon); dist.add(d)
+            }
+            add(nodes[0].lat, nodes[0].lon)
+            for (i in 1 until nodes.size) {
+                val a = nodes[i - 1]
+                val b = nodes[i]
+                // Begin en eind van een pad liggen niet precies op het knooppunt: gebruik het knooppunt zelf.
+                network.path(a.id, b.id)?.let { p ->
+                    for (k in 1 until p.size / 2 - 1) add(p[2 * k], p[2 * k + 1])
+                }
+                add(b.lat, b.lon)
+                nodeAlong[i] = dist.last()
+            }
+            return RouteTrack(pts.toDoubleArray(), dist.toDoubleArray(), nodes, nodeAlong)
+        }
+
+        /** Begin-koers van (lat1, lon1) naar (lat2, lon2) in graden vanaf noord, 0 tot 360. */
+        fun bearing(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float {
+            val p1 = Math.toRadians(lat1)
+            val p2 = Math.toRadians(lat2)
+            val dl = Math.toRadians(lon2 - lon1)
+            val y = sin(dl) * cos(p2)
+            val x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)
+            return ((Math.toDegrees(atan2(y, x)) + 360.0) % 360.0).toFloat()
+        }
+    }
+}
+
+/**
+ * Wat er nog komt. [next] en [afterNext] zijn indexen in [RouteTrack.knooppunten];
+ * [next] is null als het laatste knooppunt bereikt is. [remainingNodes] telt [next] mee.
+ */
+data class NavInfo(
+    val next: Int?,
+    val distanceToNext: Double,
+    val afterNext: Int?,
+    val remainingNodes: Int,
+    val remainingDistance: Double,
+)
+
+/**
+ * Houdt bij waar de fietser op het traject is. De eerste positie wordt gekoppeld aan het
+ * dichtstbijzijnde punt van het hele traject; daarna wordt eerst vlak om de vorige plek gezocht,
+ * zodat een rondje of heen-en-terug over dezelfde weg niet verspringt.
+ */
+class RouteProgress(val track: RouteTrack) {
+    /** Meters langs het traject; null zolang er geen positie is geweest. */
+    var along: Double? = null
+        private set
+    /** Afstand tot het traject bij de laatste positie. */
+    var offset: Double = 0.0
+        private set
+    var onRoute: Boolean = false
+        private set
+    /** Waar de fietser voor het eerst op de route was, om de gefietste afstand te bepalen. */
+    var startAlong: Double? = null
+        private set
+
+    fun update(fix: Fix) {
+        // Bij een onnauwkeurige positie niet te snel 'van de route af' melden.
+        val threshold = max(OFF_ROUTE_M, fix.accuracy)
+        val current = along
+        if (current != null) {
+            val near = track.match(fix.lat, fix.lon, current - BEHIND_M, current + AHEAD_M, current - JITTER_M)
+            if (near != null && near.offset <= threshold) {
+                accept(near, onRoute = true)
+                return
+            }
+        }
+        // Ver van de vorige plek (begin, na een omweg of na lang scherm-uit): het hele traject.
+        val any = track.match(fix.lat, fix.lon, preferFrom = current?.minus(JITTER_M) ?: 0.0) ?: return
+        val on = any.offset <= threshold
+        if (current == null || on) accept(any, on) else {
+            offset = any.offset
+            onRoute = false
+        }
+    }
+
+    private fun accept(m: TrackMatch, onRoute: Boolean) {
+        along = m.along
+        offset = m.offset
+        this.onRoute = onRoute
+        if (onRoute && startAlong == null) startAlong = m.along
+    }
+
+    companion object {
+        /** Verder dan dit van het traject geldt als 'van de route af'. */
+        const val OFF_ROUTE_M = 50.0
+        private const val BEHIND_M = 60.0
+        private const val AHEAD_M = 500.0
+        private const val JITTER_M = 20.0
+    }
+}
+
+private val DUTCH = Locale.forLanguageTag("nl-NL")
+
+/** "80 m", "450 m", "1,2 km", "23,4 km", "124 km". */
+fun formatDistance(meters: Double): String {
+    val rounded = (meters / 10.0).roundToInt() * 10
+    return when {
+        rounded < 1000 -> "$rounded m"
+        meters < 100_000 -> String.format(DUTCH, "%.1f km", meters / 1000.0)
+        else -> "${(meters / 1000.0).roundToInt()} km"
+    }
+}
