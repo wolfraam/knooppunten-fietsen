@@ -42,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -125,7 +126,8 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
             return@Scaffold
         }
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Box(Modifier.fillMaxWidth().weight(0.55f)) {
+            // clipToBounds: de osmdroid-kaart tekent anders tegels en lijnen buiten zijn eigen vak.
+            Box(Modifier.fillMaxWidth().weight(0.55f).clipToBounds()) {
                 KnooppuntMap(
                     network = network,
                     state = ui.edit,
@@ -139,27 +141,30 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                     modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
                 )
             }
-            Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                val n = ui.edit.points.size
-                Text("Route · $n ${if (n == 1) "knooppunt" else "knooppunten"}", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "Tik op + om ertussen te zetten",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // Vaste, ondoorzichtige achtergrond zodat de kaart nooit door de routelijst heen schijnt.
+            Column(Modifier.fillMaxWidth().weight(0.45f).background(MaterialTheme.colorScheme.surface)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val n = ui.edit.points.size
+                    Text("Route · $n ${if (n == 1) "knooppunt" else "knooppunten"}", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Tik op + om ertussen te zetten",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Timeline(
+                    state = ui.edit,
+                    refOf = viewModel::refOf,
+                    onPick = viewModel::setInsertPosition,
+                    onRemove = viewModel::remove,
+                    onShow = { id -> network[id]?.let { focus = FocusRequest(it) } },
+                    modifier = Modifier.fillMaxWidth().weight(1f),
                 )
             }
-            Timeline(
-                state = ui.edit,
-                refOf = viewModel::refOf,
-                onPick = viewModel::setInsertPosition,
-                onRemove = viewModel::remove,
-                onShow = { id -> network[id]?.let { focus = FocusRequest(it) } },
-                modifier = Modifier.fillMaxWidth().weight(0.45f),
-            )
         }
     }
 }
