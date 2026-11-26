@@ -136,6 +136,9 @@ fun KnooppuntMap(
             return@LaunchedEffect
         }
         val zoomTo = { point: GeoPoint ->
+            // osmdroid annuleert een lopende kaartanimatie of veegbeweging niet zelf bij een nieuwe
+            // animateTo; die liepen dan tegelijk door. Eerst stoppen, dan naar de locatie.
+            mapView.controller.stopAnimation(false)
             mapView.controller.animateTo(point, maxOf(mapView.zoomLevelDouble, LOCATE_ZOOM), null)
         }
         val known = locationOverlay.myLocation ?: recentKnownLocation(manager)?.let { GeoPoint(it) }

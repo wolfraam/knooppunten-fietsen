@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import nl.fietsknooppunt.data.KnooppuntRepository
 import nl.fietsknooppunt.data.RouteDatabase
+import org.maplibre.android.MapLibre
 import org.osmdroid.config.Configuration
 import java.io.File
 
@@ -20,6 +21,8 @@ class FietsknooppuntApp : Application() {
             osmdroidBasePath = File(cacheDir, "osmdroid")
             osmdroidTileCache = File(osmdroidBasePath, "tiles")
         }
+        // Navigatiekaart (vectortegels van PDOK); geen API-sleutel nodig.
+        MapLibre.getInstance(this)
     }
 }
 

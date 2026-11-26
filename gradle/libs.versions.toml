@@ -9,6 +9,7 @@ lifecycle = "2.11.1"
 navigation = "2.10.2"
 room = "2.8.5"
 osmdroid = "6.1.20"
+maplibre = "13.7.1"
 junit = "4.13.2"
 
 [libraries]
@@ -26,6 +27,7 @@ androidx-room-runtime = { group = "androidx.room", name = "room-runtime", versio
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 osmdroid-android = { group = "org.osmdroid", name = "osmdroid-android", version.ref = "osmdroid" }
+maplibre-android = { group = "org.maplibre.gl", name = "android-sdk", version.ref = "maplibre" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 
 [plugins]

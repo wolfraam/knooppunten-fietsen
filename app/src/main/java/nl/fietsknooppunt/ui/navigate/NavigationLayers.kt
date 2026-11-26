@@ -1,0 +1,304 @@
+package nl.fietsknooppunt.ui.navigate
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import nl.fietsknooppunt.navigation.Fix
+import nl.fietsknooppunt.navigation.RouteTrack
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression.coalesce
+import org.maplibre.android.style.expressions.Expression.eq
+import org.maplibre.android.style.expressions.Expression.exponential
+import org.maplibre.android.style.expressions.Expression.get
+import org.maplibre.android.style.expressions.Expression.has
+import org.maplibre.android.style.expressions.Expression.interpolate
+import org.maplibre.android.style.expressions.Expression.literal
+import org.maplibre.android.style.expressions.Expression.product
+import org.maplibre.android.style.expressions.Expression.stop
+import org.maplibre.android.style.expressions.Expression.switchCase
+import org.maplibre.android.style.expressions.Expression.zoom
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory.circleColor
+import org.maplibre.android.style.layers.PropertyFactory.circlePitchAlignment
+import org.maplibre.android.style.layers.PropertyFactory.circleRadius
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
+import org.maplibre.android.style.layers.PropertyFactory.iconAllowOverlap
+import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
+import org.maplibre.android.style.layers.PropertyFactory.iconImage
+import org.maplibre.android.style.layers.PropertyFactory.iconRotate
+import org.maplibre.android.style.layers.PropertyFactory.iconRotationAlignment
+import org.maplibre.android.style.layers.PropertyFactory.lineCap
+import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.lineJoin
+import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.layers.PropertyFactory.textAllowOverlap
+import org.maplibre.android.style.layers.PropertyFactory.textColor
+import org.maplibre.android.style.layers.PropertyFactory.textField
+import org.maplibre.android.style.layers.PropertyFactory.textFont
+import org.maplibre.android.style.layers.PropertyFactory.textIgnorePlacement
+import org.maplibre.android.style.layers.PropertyFactory.textSize
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
+import kotlin.math.abs
+import kotlin.math.cos
+
+/**
+ * Tekent tijdens het navigeren het traject (gereden deel grijs, de rest groen), de knooppunten
+ * van de route (het volgende oranje) en de eigen positie als pijl in de rijrichting, als lagen
+ * boven op de vectorkaart. MapLibre houdt teksten vanzelf rechtop als de kaart meedraait.
+ */
+class NavigationLayers(
+    private val style: Style,
+    private val track: RouteTrack,
+    private val density: Float,
+    private val densityDpi: Int,
+) {
+    private val routeSource = GeoJsonSource(ROUTE)
+    private val nodeSource = GeoJsonSource(NODES)
+    private val positionSource = GeoJsonSource(POSITION)
+
+    // Alleen opnieuw opbouwen wat echt veranderd is: het traject is de duurste bron.
+    private var routeDrawn = false
+    private var drawnAlong: Double? = null
+    private var drawnNodes: Pair<Boolean, Int?>? = null
+
+    init {
+        style.addSource(routeSource)
+        style.addSource(nodeSource)
+        style.addSource(positionSource)
+        style.addImage(ARROW, arrowBitmap())
+        style.addImage(DOT, dotBitmap())
+
+        val done = eq(get(DONE), literal(true))
+        val todo = eq(get(DONE), literal(false))
+        style.addLayer(routeLine("route-done-rand", WHITE, 10f).withFilter(done))
+        style.addLayer(routeLine("route-done", GREY, 5f).withFilter(done))
+        // Het komende deel boven het gereden deel: bij heen-en-terug over dezelfde weg telt wat nog komt.
+        style.addLayer(routeLine("route-todo-rand", WHITE, 10f).withFilter(todo))
+        style.addLayer(routeLine("route-todo", GREEN, 6f).withFilter(todo))
+
+        // Eerst de gepasseerde knooppunten, dan de komende, het volgende bovenop.
+        addNodeLayers(PASSED, radius = 10f, color = GREY, textSize = 10f)
+        addNodeLayers(UPCOMING, radius = 14f, color = GREEN, textSize = 13f)
+        style.addLayer(
+            CircleLayer("knooppunt-next-gloed", NODES)
+                .withFilter(eq(get(STATE), literal(NEXT)))
+                .withProperties(circleRadius(21f), circleColor(ORANGE_GLOW)),
+        )
+        addNodeLayers(NEXT, radius = 14f, color = ORANGE, textSize = 13f)
+
+        // Nauwkeurigheidscirkel in meters: straal in pixels verdubbelt met elk zoomniveau.
+        style.addLayer(
+            CircleLayer("positie-nauwkeurigheid", POSITION)
+                .withProperties(
+                    circleRadius(
+                        interpolate(
+                            exponential(2), zoom(),
+                            stop(0, get(RADIUS_Z0)),
+                            stop(22, product(get(RADIUS_Z0), literal(1 shl 22))),
+                        ),
+                    ),
+                    circleColor(ACCURACY),
+                    circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
+                ),
+        )
+        style.addLayer(
+            SymbolLayer("positie", POSITION).withProperties(
+                iconImage(switchCase(has(HEADING), literal(ARROW), literal(DOT))),
+                // Koers is t.o.v. het noorden: draaien met de kaart mee.
+                iconRotate(coalesce(get(HEADING), literal(0f))),
+                iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                iconAllowOverlap(true),
+                iconIgnorePlacement(true),
+            ),
+        )
+        update(along = null, position = null, heading = null, next = null)
+    }
+
+    private fun routeLine(id: String, color: Int, width: Float) = LineLayer(id, ROUTE).withProperties(
+        lineColor(color),
+        lineWidth(width),
+        lineCap(Property.LINE_CAP_ROUND),
+        lineJoin(Property.LINE_JOIN_ROUND),
+    )
+
+    private fun addNodeLayers(state: String, radius: Float, color: Int, textSize: Float) {
+        val filter = eq(get(STATE), literal(state))
+        style.addLayer(
+            CircleLayer("knooppunt-$state", NODES).withFilter(filter).withProperties(
+                circleRadius(radius),
+                circleColor(color),
+                circleStrokeColor(WHITE),
+                circleStrokeWidth(2f),
+            ),
+        )
+        style.addLayer(
+            SymbolLayer("knooppunt-$state-nummer", NODES).withFilter(filter).withProperties(
+                textField(get(REF)),
+                textFont(arrayOf(BOLD_FONT)),
+                textSize(textSize),
+                textColor(WHITE),
+                textAllowOverlap(true),
+                textIgnorePlacement(true),
+            ),
+        )
+    }
+
+    /**
+     * Werkt de lagen bij. [along] is de afstand langs het traject (null zolang er geen positie is),
+     * [heading] de rijrichting vanaf noord (null: stip in plaats van pijl), [next] het volgende knooppunt.
+     */
+    fun update(along: Double?, position: Fix?, heading: Float?, next: Int?) {
+        val last = drawnAlong
+        val routeChanged = !routeDrawn || (along == null) != (last == null) ||
+            (along != null && last != null && abs(along - last) >= ROUTE_STEP_M)
+        if (routeChanged) {
+            routeSource.setGeoJson(routeFeatures(along))
+            drawnAlong = along
+            routeDrawn = true
+        }
+        val nodes = (along != null) to next
+        if (nodes != drawnNodes) {
+            nodeSource.setGeoJson(nodeFeatures(along != null, next))
+            drawnNodes = nodes
+        }
+        positionSource.setGeoJson(positionFeatures(position, heading))
+    }
+
+    private fun routeFeatures(along: Double?): FeatureCollection {
+        val s = along ?: 0.0
+        val split = track.vertexBefore(s)
+        val (sLat, sLon) = track.pointAt(s)
+        val features = ArrayList<Feature>(2)
+        if (along != null && s > 0.0) {
+            val done = ArrayList<Point>(split + 2)
+            for (i in 0..split) done += Point.fromLngLat(track.lon(i), track.lat(i))
+            done += Point.fromLngLat(sLon, sLat)
+            features += lineFeature(done, done = true)
+        }
+        val todo = ArrayList<Point>(track.vertexCount - split + 1)
+        todo += Point.fromLngLat(sLon, sLat)
+        for (i in split + 1 until track.vertexCount) todo += Point.fromLngLat(track.lon(i), track.lat(i))
+        if (todo.size >= 2) features += lineFeature(todo, done = false)
+        return FeatureCollection.fromFeatures(features)
+    }
+
+    private fun lineFeature(points: List<Point>, done: Boolean) =
+        Feature.fromGeometry(LineString.fromLngLats(points)).apply { addBooleanProperty(DONE, done) }
+
+    private fun nodeFeatures(hasPosition: Boolean, next: Int?): FeatureCollection {
+        val nodes = track.knooppunten
+        val passedUntil = if (!hasPosition) 0 else next ?: nodes.size
+        // Van ver naar dichtbij, zodat bij overlap het eerstvolgende knooppunt bovenop ligt.
+        val features = nodes.indices.reversed().map { i ->
+            val k = nodes[i]
+            Feature.fromGeometry(Point.fromLngLat(k.lon, k.lat)).apply {
+                addStringProperty(REF, k.ref)
+                addStringProperty(
+                    STATE,
+                    when {
+                        i == next -> NEXT
+                        i < passedUntil -> PASSED
+                        else -> UPCOMING
+                    },
+                )
+            }
+        }
+        return FeatureCollection.fromFeatures(features)
+    }
+
+    private fun positionFeatures(fix: Fix?, heading: Float?): FeatureCollection {
+        fix ?: return FeatureCollection.fromFeatures(emptyList())
+        val feature = Feature.fromGeometry(Point.fromLngLat(fix.lon, fix.lat)).apply {
+            heading?.let { addNumberProperty(HEADING, it) }
+            // Meters per pixel op zoom 0 (tegels van 512 px): straal daar, de rest volgt uit de zoom.
+            val metersPerPixelZ0 = EARTH_CIRCUMFERENCE * cos(Math.toRadians(fix.lat)) / 512.0
+            addNumberProperty(RADIUS_Z0, if (fix.accuracy > 0) fix.accuracy / metersPerPixelZ0 else 0.0)
+        }
+        return FeatureCollection.fromFeature(feature)
+    }
+
+    private fun dp(v: Float) = v * density
+
+    private fun newBitmap(sizeDp: Float): Bitmap =
+        Bitmap.createBitmap(dp(sizeDp).toInt(), dp(sizeDp).toInt(), Bitmap.Config.ARGB_8888).apply {
+            // MapLibre leidt de schaal af uit de dichtheid van de bitmap.
+            density = densityDpi
+        }
+
+    private fun arrowBitmap(): Bitmap {
+        val bitmap = newBitmap(34f)
+        val c = bitmap.width / 2f
+        val arrow = Path().apply {
+            moveTo(0f, -dp(15f))
+            lineTo(dp(11f), dp(12f))
+            lineTo(0f, dp(6f))
+            lineTo(-dp(11f), dp(12f))
+            close()
+            offset(c, c)
+        }
+        val canvas = Canvas(bitmap)
+        canvas.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = WHITE
+            strokeWidth = dp(3f)
+            strokeJoin = Paint.Join.ROUND
+        })
+        canvas.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BLUE })
+        return bitmap
+    }
+
+    private fun dotBitmap(): Bitmap {
+        val bitmap = newBitmap(22f)
+        val c = bitmap.width / 2f
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.color = 0x40000000
+        canvas.drawCircle(c, c, dp(11f), paint)
+        paint.color = WHITE
+        canvas.drawCircle(c, c, dp(10f), paint)
+        paint.color = BLUE
+        canvas.drawCircle(c, c, dp(7f), paint)
+        return bitmap
+    }
+
+    private companion object {
+        const val ROUTE = "nav-route"
+        const val NODES = "nav-knooppunten"
+        const val POSITION = "nav-positie"
+        const val ARROW = "nav-pijl"
+        const val DOT = "nav-stip"
+
+        const val DONE = "gereden"
+        const val STATE = "status"
+        const val REF = "ref"
+        const val HEADING = "koers"
+        const val RADIUS_Z0 = "straal_z0"
+
+        const val PASSED = "gepasseerd"
+        const val UPCOMING = "komend"
+        const val NEXT = "volgend"
+
+        /** Lettertype dat de PDOK-glyphserver levert. */
+        const val BOLD_FONT = "Liberation Sans Bold"
+        /** Het traject pas opnieuw opbouwen na zoveel meter voortgang. */
+        const val ROUTE_STEP_M = 1.0
+        const val EARTH_CIRCUMFERENCE = 40_075_016.686
+
+        const val GREEN = 0xFF1E7348.toInt()
+        const val GREY = 0xFF9AA59F.toInt()
+        const val ORANGE = 0xFFC2410C.toInt()
+        const val ORANGE_GLOW = 0x55C2410C
+        const val BLUE = 0xFF1A73E8.toInt()
+        const val WHITE = 0xFFFFFFFF.toInt()
+        const val ACCURACY = 0x221A73E8
+    }
+}

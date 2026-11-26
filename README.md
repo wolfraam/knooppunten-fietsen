@@ -32,7 +32,10 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
 
 - Kotlin, Jetpack Compose (Material 3), minSdk 26
 - Room voor de opslag van routes
-- osmdroid voor de kaart, met de PDOK BRT-Achtergrondkaart (variant pastel) van het Kadaster
+- Bewerkscherm: osmdroid met de PDOK BRT-Achtergrondkaart (rastertegels, variant pastel) van het Kadaster
+- Navigatiescherm: MapLibre met de vectortegels van dezelfde BRT-Achtergrondkaart, zodat straatnamen
+  rechtop blijven als de kaart meedraait. De stijl (`app/src/main/assets/pdok-pastel.json`) is de
+  PDOK-stijl "standaard" met zachtere kleuren; opnieuw maken met `python3 tools/make_pastel_style.py`
 - Knooppuntdata meegeleverd in `app/src/main/assets/knooppunten.csv`
 
 ## Bouwen

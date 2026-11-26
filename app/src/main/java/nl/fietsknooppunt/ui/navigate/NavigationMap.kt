@@ -1,5 +1,10 @@
 package nl.fietsknooppunt.ui.navigate
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -8,25 +13,33 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import nl.fietsknooppunt.navigation.RouteTrack
-import nl.fietsknooppunt.ui.edit.PdokTiles
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.CopyrightOverlay
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.gestures.MoveGestureDetector
+import org.maplibre.android.gestures.StandardScaleGestureDetector
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
 
 /**
- * Kaart tijdens het navigeren. Met [follow] blijft de eigen positie in beeld (iets onder het
+ * Kaart tijdens het navigeren: vectorkaart van PDOK via MapLibre, zodat straatnamen rechtop
+ * blijven als de kaart meedraait. Met [follow] blijft de eigen positie in beeld (iets onder het
  * midden, zodat je verder vooruit kijkt); met [headingUp] draait de kaart mee met de rijrichting.
- * [onOrientation] meldt hoe de kaart gedraaid staat, voor het kompas.
+ * [onOrientation] meldt hoe de kaart gedraaid staat (graden, tegen de klok in), voor het kompas.
  */
 @Composable
 fun NavigationMap(
@@ -39,95 +52,149 @@ fun NavigationMap(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val density = LocalDensity.current.density
     val currentOnUserDrag by rememberUpdatedState(onUserDrag)
     val currentOnOrientation by rememberUpdatedState(onOrientation)
 
     val mapView = remember {
-        MapView(context).apply {
-            setTileSource(PdokTiles.PASTEL)
-            isTilesScaledToDpi = true
-            setMultiTouchControls(true)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            minZoomLevel = 7.0
-            maxZoomLevel = 19.0
-            controller.setZoom(8.0)
-            controller.setCenter(GeoPoint(52.15, 5.3))
-            overlays.add(CopyrightOverlay(context))
-        }
+        val options = MapLibreMapOptions.createFromAttributes(context)
+            .minZoomPreference(MIN_ZOOM)
+            .maxZoomPreference(MAX_ZOOM)
+            .camera(CameraPosition.Builder().target(LatLng(52.15, 5.3)).zoom(7.0).build())
+            // Eigen kompas en bronvermelding in Compose.
+            .compassEnabled(false)
+            .logoEnabled(false)
+            .attributionEnabled(false)
+        MapView(context, options).apply { onCreate(null) }
     }
-    val overlay = remember(track) {
-        NavigationOverlay(track, density).also { mapView.overlays.add(0, it) }
-    }
+    var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    var layers by remember { mutableStateOf<NavigationLayers?>(null) }
+    /** Tijdens knijpen niet aan de camera trekken. */
+    val scaling = remember { booleanArrayOf(false) }
+    /** Bij de eerste positie en bij opnieuw volgen inzoomen als de kaart ver uitgezoomd staat. */
+    val zoomInOnFollow = remember { booleanArrayOf(true) }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
+                Lifecycle.Event.ON_START -> mapView.onStart()
                 Lifecycle.Event.ON_RESUME -> mapView.onResume()
                 Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_STOP -> mapView.onStop()
                 else -> Unit
             }
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            mapView.onDetach()
+            val state = lifecycle.currentState
+            if (state.isAtLeast(Lifecycle.State.RESUMED)) mapView.onPause()
+            if (state.isAtLeast(Lifecycle.State.STARTED)) mapView.onStop()
+            mapView.onDestroy()
+        }
+    }
+
+    LaunchedEffect(mapView) {
+        mapView.getMapAsync { m ->
+            m.uiSettings.apply {
+                // Draaien doet de app zelf (rijrichting of noord boven); kantelen is niet nodig.
+                isRotateGesturesEnabled = false
+                isTiltGesturesEnabled = false
+            }
+            m.addOnMoveListener(object : MapLibreMap.OnMoveListener {
+                override fun onMoveBegin(detector: MoveGestureDetector) = Unit
+                override fun onMove(detector: MoveGestureDetector) {
+                    // Slepen met één vinger stopt het volgen; knijpen om te zoomen niet.
+                    if (detector.pointersCount == 1 && !scaling[0]) currentOnUserDrag()
+                }
+                override fun onMoveEnd(detector: MoveGestureDetector) = Unit
+            })
+            m.addOnScaleListener(object : MapLibreMap.OnScaleListener {
+                override fun onScaleBegin(detector: StandardScaleGestureDetector) { scaling[0] = true }
+                override fun onScale(detector: StandardScaleGestureDetector) = Unit
+                override fun onScaleEnd(detector: StandardScaleGestureDetector) { scaling[0] = false }
+            })
+            // Hele graden: het kompas hoeft niet bij elk beeldje opnieuw getekend te worden.
+            m.addOnCameraMoveListener { currentOnOrientation(-Math.round(m.cameraPosition.bearing).toFloat()) }
+            m.setStyle(Style.Builder().fromUri(STYLE_URI)) { style ->
+                val metrics = context.resources.displayMetrics
+                layers = NavigationLayers(style, track, metrics.density, metrics.densityDpi)
+            }
+            map = m
         }
     }
 
     // Tot de eerste positie: de hele route in beeld.
-    LaunchedEffect(track) {
-        val box = BoundingBox.fromGeoPoints(track.knooppunten.map { GeoPoint(it.lat, it.lon) })
-        val show = { mapView.zoomToBoundingBox(box.increaseByScale(1.3f), false) }
-        if (mapView.width > 0) show() else mapView.addOnFirstLayoutListener { _, _, _, _, _ -> show() }
-    }
-
-    /** Doelstand van de kaart, zo dicht mogelijk bij de huidige zodat hij de korte kant op draait. */
-    fun targetOrientation(): Float {
-        val current = mapView.mapOrientation
-        val target = if (headingUp) ui.heading?.let { -it } ?: current else 0f
-        var delta = (target - current) % 360f
-        if (delta > 180f) delta -= 360f
-        if (delta < -180f) delta += 360f
-        return current + delta
+    LaunchedEffect(map, track) {
+        val m = map ?: return@LaunchedEffect
+        val points = track.knooppunten.map { LatLng(it.lat, it.lon) }
+        val bounds = LatLngBounds.Builder().includes(points).build()
+        mapView.doOnLayout {
+            if (ui.position == null) {
+                val pad = (48 * context.resources.displayMetrics.density).toInt()
+                m.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, pad))
+            }
+        }
     }
 
     // Kompas aangetikt terwijl je rondkijkt op de kaart: alleen draaien, niet verspringen.
-    LaunchedEffect(headingUp) {
+    LaunchedEffect(map, headingUp) {
+        val m = map ?: return@LaunchedEffect
         if (follow) return@LaunchedEffect
-        val target = targetOrientation()
-        mapView.setMapOrientation(target)
-        currentOnOrientation(target)
+        m.animateCamera(CameraUpdateFactory.bearingTo(targetBearing(headingUp, ui.heading, m)), ANIMATION_MS)
     }
 
-    var firstFix by remember { mutableStateOf(true) }
-    LaunchedEffect(ui.position, ui.heading, follow, headingUp) {
+    LaunchedEffect(map, ui.position, ui.heading, follow, headingUp) {
+        if (!follow) {
+            // De gebruiker kijkt rond; bij weer volgen (knop "Volg mijn positie") opnieuw inzoomen.
+            zoomInOnFollow[0] = true
+            return@LaunchedEffect
+        }
+        val m = map ?: return@LaunchedEffect
         val pos = ui.position ?: return@LaunchedEffect
-        if (!follow || mapView.height == 0) return@LaunchedEffect
+        if (mapView.height == 0 || scaling[0]) return@LaunchedEffect
+        val current = m.cameraPosition
+        val zoom = if (zoomInOnFollow[0]) maxOf(current.zoom, FOLLOW_ZOOM) else current.zoom
+        zoomInOnFollow[0] = false
         // Eigen positie op ~70% van de hoogte: meer zicht op wat komt.
-        val offsetY = (mapView.height * 0.2f).toInt()
-        if (mapView.mapCenterOffsetY != offsetY) mapView.setMapCenterOffset(0, offsetY)
-        val target = targetOrientation()
-        val zoom = if (firstFix && mapView.zoomLevelDouble < FOLLOW_ZOOM) FOLLOW_ZOOM else null
-        firstFix = false
-        mapView.controller.animateTo(GeoPoint(pos.lat, pos.lon), zoom, ANIMATION_MS, target)
-        currentOnOrientation(target)
+        val top = mapView.height * 0.4
+        val camera = CameraPosition.Builder(current)
+            .target(LatLng(pos.lat, pos.lon))
+            .zoom(zoom)
+            .bearing(targetBearing(headingUp, ui.heading, m))
+            .padding(0.0, top, 0.0, 0.0)
+            .build()
+        m.animateCamera(CameraUpdateFactory.newCameraPosition(camera), ANIMATION_MS)
     }
 
-    AndroidView(
-        factory = { mapView },
-        modifier = modifier,
-        update = { view ->
-            overlay.along = ui.along
-            overlay.position = ui.position
-            overlay.heading = ui.heading
-            overlay.next = ui.info?.next
-            overlay.onDrag = { currentOnUserDrag() }
-            view.invalidate()
-        },
-    )
+    LaunchedEffect(layers, ui.along, ui.position, ui.heading, ui.info?.next) {
+        layers?.update(ui.along, ui.position, ui.heading, ui.info?.next)
+    }
+
+    Box(modifier) {
+        AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
+        Text(
+            ATTRIBUTION,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFF444444),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .background(Color.White.copy(alpha = 0.7f))
+                .padding(horizontal = 4.dp, vertical = 1.dp),
+        )
+    }
 }
 
-private const val FOLLOW_ZOOM = 16.5
-private const val ANIMATION_MS = 800L
+/** Rijrichting boven (als die bekend is), anders noord boven. */
+private fun targetBearing(headingUp: Boolean, heading: Float?, map: MapLibreMap): Double =
+    if (headingUp) heading?.toDouble() ?: map.cameraPosition.bearing else 0.0
+
+/** Pastelversie van de PDOK-vectorstijl; zie tools/make_pastel_style.py. */
+private const val STYLE_URI = "asset://pdok-pastel.json"
+private const val ATTRIBUTION = "© Kadaster · Knooppunten © OpenStreetMap-bijdragers"
+
+// MapLibre rekent met tegels van 512 px: zoom 15,5 hier is zoom 16,5 bij osmdroid.
+private const val MIN_ZOOM = 6.0
+private const val MAX_ZOOM = 18.5
+private const val FOLLOW_ZOOM = 15.5
+private const val ANIMATION_MS = 800
