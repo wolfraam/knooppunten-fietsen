@@ -152,13 +152,18 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
             }
             // Vaste, ondoorzichtige achtergrond zodat de kaart nooit door de routelijst heen schijnt.
             Column(Modifier.fillMaxWidth().weight(0.45f).background(MaterialTheme.colorScheme.surface)) {
-                Row(
+                // Titel en hint onder elkaar: naast elkaar passen ze niet bij lange routes ("34 knooppunten · 75 km").
+                Column(
                     Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     val n = ui.edit.points.size
-                    Text("Route · $n ${if (n == 1) "knooppunt" else "knooppunten"}", style = MaterialTheme.typography.titleSmall)
+                    val km = remember(network, ui.edit.points) { Math.round(network.routeLength(ui.edit.points) / 1000.0) }
+                    val title = buildString {
+                        append("Route · $n ${if (n == 1) "knooppunt" else "knooppunten"}")
+                        if (n >= 2) append(" · $km km")
+                    }
+                    Text(title, style = MaterialTheme.typography.titleSmall)
                     Text(
                         "Tik op + of op de routelijn",
                         style = MaterialTheme.typography.bodySmall,

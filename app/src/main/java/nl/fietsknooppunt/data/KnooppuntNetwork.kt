@@ -93,6 +93,24 @@ class KnooppuntNetwork(
         return route.asReversed()
     }
 
+    /**
+     * Lengte in meters van een route langs [points]. Opeenvolgende knooppunten die direct
+     * verbonden zijn tellen met de lengte over de weg, andere (losse stukken) hemelsbreed.
+     */
+    fun routeLength(points: List<Long>): Double {
+        var total = 0.0
+        for (i in 1 until points.size) {
+            val a = points[i - 1]
+            val b = points[i]
+            total += neighbours[a]?.get(b) ?: run {
+                val ka = byId[a] ?: return@run 0.0
+                val kb = byId[b] ?: return@run 0.0
+                distance(ka.lat, ka.lon, kb.lat, kb.lon)
+            }
+        }
+        return total
+    }
+
     private val decoded = HashMap<Pair<Long, Long>, DoubleArray>()
 
     /**

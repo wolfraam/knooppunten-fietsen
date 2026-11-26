@@ -29,6 +29,18 @@ class KnooppuntNetworkTest {
     }
 
     @Test
+    fun routeLengthUsesRoadOrStraightDistance() {
+        val a = network[200]!!; val b = network[300]!!; val c = network[100]!!
+        val straight23 = KnooppuntNetwork.distance(a.lat, a.lon, b.lat, b.lon)
+        val straight31 = KnooppuntNetwork.distance(b.lat, b.lon, c.lat, c.lon)
+        assertEquals(0.0, network.routeLength(listOf(200L)), 1e-9)
+        // 200-300 is verbonden zonder pad, 300-100 niet verbonden: beide hemelsbreed.
+        assertEquals(straight23 + straight31, network.routeLength(listOf(200L, 300L, 100L)), 1e-6)
+        // 100-200 heeft een (veel langer) pad over de weg.
+        assertTrue(network.routeLength(listOf(100L, 200L)) > 500_000.0)
+    }
+
+    @Test
     fun decodesPolyline() {
         // Voorbeeld uit de documentatie van het Google-polylineformaat.
         val pts = KnooppuntNetwork.decodePolyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@")
