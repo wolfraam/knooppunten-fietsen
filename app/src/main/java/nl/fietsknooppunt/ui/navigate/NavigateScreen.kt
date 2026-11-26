@@ -171,10 +171,10 @@ fun NavigateScreen(viewModel: NavigateViewModel, onClose: () -> Unit) {
 
 @Composable
 private fun TopPanel(ui: NavigateUiState, status: LocationStatus, mapOrientation: Float, onRequestPermission: () -> Unit) {
-    // Van de route af: oranje, zodat het ook vanuit een ooghoek opvalt.
-    val leftRoute = ui.rejoin != null && ui.started && !ui.arrived && status == LocationStatus.OK
-    val green = if (leftRoute) Orange else MaterialTheme.colorScheme.primary
-    val onGreen = if (leftRoute) Color.White else MaterialTheme.colorScheme.onPrimary
+    // Van de route af of verkeerd om: oranje, zodat het ook vanuit een ooghoek opvalt.
+    val warn = (ui.rejoin != null && ui.started || ui.wrongWay) && !ui.arrived && status == LocationStatus.OK
+    val green = if (warn) Orange else MaterialTheme.colorScheme.primary
+    val onGreen = if (warn) Color.White else MaterialTheme.colorScheme.onPrimary
     Box(
         Modifier.fillMaxWidth().background(green).statusBarsPadding()
             .heightIn(min = 96.dp).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -204,6 +204,35 @@ private fun TopPanel(ui: NavigateUiState, status: LocationStatus, mapOrientation
             info == null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircularProgressIndicator(color = onGreen, strokeWidth = 3.dp, modifier = Modifier.size(24.dp))
                 PanelMessage("Locatie zoeken…", onGreen)
+            }
+            ui.wrongWay && ui.routeHeading != null -> {
+                val next = info.next?.let { track.knooppunten[it] }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Wijst de kant van de route op, zoals op de kaart: meestal naar beneden.
+                    DirectionBadge(
+                        ui.routeHeading + mapOrientation,
+                        size = 60.dp,
+                        fill = onGreen,
+                        arrowColor = green,
+                        description = "Richting van de route",
+                    )
+                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                        Text("Keer om", color = onGreen, fontSize = 32.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(
+                            "je fietst de verkeerde kant op",
+                            color = onGreen.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (next != null) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("naar", color = onGreen.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                            NodeBadge(next.ref, size = 42.dp, fontSize = 17.sp, fill = Color.Transparent, textColor = onGreen, border = onGreen)
+                        }
+                    }
+                }
             }
             ui.rejoin != null && ui.position != null -> {
                 val pos = ui.position
@@ -325,9 +354,15 @@ private fun BottomPanel(ui: NavigateUiState, onClose: () -> Unit) {
 
 /** Rond vlak met een pijl die [direction] graden met de klok mee vanaf boven wijst. */
 @Composable
-private fun DirectionBadge(direction: Float, size: Dp, fill: Color, arrowColor: Color) {
+private fun DirectionBadge(
+    direction: Float,
+    size: Dp,
+    fill: Color,
+    arrowColor: Color,
+    description: String = "Richting naar de route",
+) {
     Box(
-        Modifier.size(size).background(fill, CircleShape).semantics { contentDescription = "Richting naar de route" },
+        Modifier.size(size).background(fill, CircleShape).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size(size * 0.6f).rotate(direction)) {

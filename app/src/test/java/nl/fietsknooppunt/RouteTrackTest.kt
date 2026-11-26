@@ -280,6 +280,57 @@ class RouteTrackTest {
     }
 
     @Test
+    fun ridingBackwardsIsWrongWay() {
+        val p = RouteProgress(straight)
+        for (m in 500..600 step 5) p.update(Fix(52.0, lonAt(m.toDouble())), 90f)
+        assertTrue(p.onRoute)
+        assertFalse(p.wrongWay)
+        // Omgedraaid: naar het westen, tegen de route in.
+        for (m in 595 downTo 580 step 5) p.update(Fix(52.0, lonAt(m.toDouble())), 270f)
+        assertTrue(p.wrongWay)
+        assertTrue(p.onRoute)
+        // Weer omgedraaid: na twee posities de goede kant op is het weer goed.
+        p.update(Fix(52.0, lonAt(585.0)), 90f)
+        p.update(Fix(52.0, lonAt(590.0)), 90f)
+        assertFalse(p.wrongWay)
+    }
+
+    @Test
+    fun ridingBackwardsWithoutBearingIsWrongWayAfterAWhile() {
+        val p = RouteProgress(straight)
+        for (m in 500..600 step 5) p.update(Fix(52.0, lonAt(m.toDouble())))
+        for (m in 595 downTo 570 step 5) p.update(Fix(52.0, lonAt(m.toDouble())))
+        assertFalse(p.wrongWay) // 30 m terug: nog binnen de marge
+        for (m in 565 downTo 550 step 5) p.update(Fix(52.0, lonAt(m.toDouble())))
+        assertTrue(p.wrongWay)
+        // Weer een stuk vooruit vanaf het laagste punt.
+        for (m in 555..570 step 5) p.update(Fix(52.0, lonAt(m.toDouble())))
+        assertFalse(p.wrongWay)
+    }
+
+    @Test
+    fun hairpinIsNotWrongWay() {
+        // Heen en terug over dezelfde weg: 1 -> 2 -> 1. Bij het keerpunt loopt de koers even tegen het traject in.
+        val track = RouteTrack.build(network, listOf(1L, 2L, 1L))!!
+        val p = RouteProgress(track)
+        for (m in 900..995 step 5) p.update(Fix(52.0, lonAt(m.toDouble())), 90f)
+        // Nog naar het oosten bij het keerpunt, dan omgedraaid naar het westen.
+        p.update(Fix(52.0, lonAt(998.0)), 90f)
+        p.update(Fix(52.0, lonAt(1000.0)), 90f)
+        p.update(Fix(52.0, lonAt(998.0)), 270f)
+        for (m in 995 downTo 900 step 5) p.update(Fix(52.0, lonAt(m.toDouble())), 270f)
+        assertFalse(p.wrongWay)
+        assertTrue(p.along!! > 1050.0)
+    }
+
+    @Test
+    fun angleBetweenBearings() {
+        assertEquals(20f, RouteTrack.angleBetween(350f, 10f), 1e-3f)
+        assertEquals(180f, RouteTrack.angleBetween(90f, 270f), 1e-3f)
+        assertEquals(0f, RouteTrack.angleBetween(45f, 45f), 1e-3f)
+    }
+
+    @Test
     fun bearingAlongTrack() {
         assertEquals(90f, straight.bearingAt(500.0)!!, 1f)
         val north = RouteTrack.build(network, listOf(2L, 4L))!!

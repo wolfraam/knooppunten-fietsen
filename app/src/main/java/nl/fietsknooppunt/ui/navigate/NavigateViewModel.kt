@@ -32,6 +32,10 @@ data class NavigateUiState(
     val started: Boolean = false,
     /** Rijrichting in graden vanaf noord. */
     val heading: Float? = null,
+    /** Op de route maar de verkeerde kant op. */
+    val wrongWay: Boolean = false,
+    /** Richting van het traject ter plekke in graden vanaf noord (op de route). */
+    val routeHeading: Float? = null,
     val info: NavInfo? = null,
     val arrived: Boolean = false,
     /** Gefietste afstand langs de route sinds je er voor het eerst op was. */
@@ -69,7 +73,7 @@ class NavigateViewModel(
             if (_state.value.loading) pending = fix to gpsBearing
             return
         }
-        p.update(fix)
+        p.update(fix, gpsBearing)
         val along = p.along ?: return
         val track = p.track
         // Naast de route: knooppunten en afstanden via het terugkeerpunt.
@@ -77,7 +81,15 @@ class NavigateViewModel(
         val info = if (rejoin != null) track.rejoinInfo(rejoin) else track.info(along)
         _state.update { old ->
             // Op de route de richting van het traject (rustig, ook stilstaand); ernaast die van het toestel.
-            val heading = (if (p.onRoute) track.bearingAt(along) else null) ?: gpsBearing ?: old.heading
+            // Gaat het toestel duidelijk tegen het traject in, dan wijst de pijl de echte kant op.
+            val routeHeading = if (p.onRoute) track.bearingAt(along) else null
+            val against = gpsBearing != null && routeHeading != null &&
+                RouteTrack.angleBetween(gpsBearing, routeHeading) > 90f
+            val heading = when {
+                p.wrongWay -> gpsBearing ?: routeHeading?.let { (it + 180f) % 360f }
+                against -> gpsBearing
+                else -> routeHeading ?: gpsBearing
+            } ?: old.heading
             val arrived = old.arrived || (info.next == null && p.onRoute)
             old.copy(
                 position = fix,
@@ -87,6 +99,8 @@ class NavigateViewModel(
                 rejoin = rejoin,
                 started = p.startAlong != null,
                 heading = heading,
+                wrongWay = p.wrongWay && !old.arrived,
+                routeHeading = routeHeading,
                 info = info,
                 arrived = arrived,
                 ridden = if (old.arrived) old.ridden else p.startAlong?.let { (along - it).coerceAtLeast(0.0) } ?: 0.0,

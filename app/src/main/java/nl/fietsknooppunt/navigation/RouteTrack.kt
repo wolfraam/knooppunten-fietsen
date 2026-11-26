@@ -74,6 +74,8 @@ class RouteTrack private constructor(
      * De plek op het traject die het best bij ([lat], [lon]) past, gezocht tussen [from] en [to]
      * meter. Liggen meerdere stukken ongeveer even dichtbij (heen en terug over dezelfde weg, een
      * rondje), dan wint het eerste stuk vanaf [preferFrom]; zo springt de voortgang niet vooruit.
+     * Met [heading] (koers van het toestel) wint daarbij eerst een stuk dat dezelfde kant op loopt:
+     * zo kom je na het keerpunt van heen-en-terug op de terugweg in plaats van achteruit op de heenweg.
      */
     fun match(
         lat: Double,
@@ -81,6 +83,7 @@ class RouteTrack private constructor(
         from: Double = Double.NEGATIVE_INFINITY,
         to: Double = Double.POSITIVE_INFINITY,
         preferFrom: Double = 0.0,
+        heading: Float? = null,
     ): TrackMatch? {
         if (vertexCount == 1) {
             return TrackMatch(0.0, KnooppuntNetwork.distance(lat, lon, lat(0), lon(0)))
@@ -88,6 +91,8 @@ class RouteTrack private constructor(
         // Lokale vlakke benadering in meters rond het gezochte punt; ruim nauwkeurig genoeg.
         val kx = cos(Math.toRadians(lat)) * METERS_PER_DEGREE
         val candidates = ArrayList<TrackMatch>()
+        /** Koers van het stuk van elke kandidaat (graden vanaf noord). */
+        val directions = ArrayList<Float>()
         for (j in 0 until vertexCount - 1) {
             if (along[j + 1] < from || along[j] > to) continue
             val ax = (lon(j) - lon) * kx
@@ -98,11 +103,17 @@ class RouteTrack private constructor(
             val t = if (len2 == 0.0) 0.0 else (-(ax * dx + ay * dy) / len2).coerceIn(0.0, 1.0)
             val offset = hypot(ax + t * dx, ay + t * dy)
             candidates.add(TrackMatch(along[j] + t * (along[j + 1] - along[j]), offset))
+            directions.add(((Math.toDegrees(atan2(dx, dy)) + 360.0) % 360.0).toFloat())
         }
         if (candidates.isEmpty()) return null
         val best = candidates.minOf { it.offset }
-        val close = candidates.filter { it.offset <= best + AMBIGUITY_M }
-        return close.filter { it.along >= preferFrom }.minByOrNull { it.along } ?: close.minBy { it.offset }
+        val close = candidates.indices.filter { candidates[it].offset <= best + AMBIGUITY_M }
+        val ahead = close.filter { candidates[it].along >= preferFrom }
+        val sameWay = if (heading == null) emptyList() else ahead.filter { angleBetween(directions[it], heading) < 90f }
+        val pick = sameWay.minByOrNull { candidates[it].along }
+            ?: ahead.minByOrNull { candidates[it].along }
+            ?: close.minBy { candidates[it].offset }
+        return candidates[pick]
     }
 
     /** Wat er vanaf [distance] meter langs het traject nog komt. */
@@ -226,6 +237,9 @@ class RouteTrack private constructor(
             val x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl)
             return ((Math.toDegrees(atan2(y, x)) + 360.0) % 360.0).toFloat()
         }
+
+        /** Hoek tussen twee koersen, 0 tot 180 graden. */
+        fun angleBetween(a: Float, b: Float): Float = abs(((a - b) % 360f + 540f) % 360f - 180f)
     }
 }
 
@@ -261,6 +275,17 @@ class RouteProgress(val track: RouteTrack) {
     /** Naast de route: waar je het best terug kunt komen. Op de route null. */
     var rejoin: Rejoin? = null
         private set
+    /** Op de route, maar de verkeerde kant op: tegen de richting van het traject in. */
+    var wrongWay: Boolean = false
+        private set
+
+    // Voor [wrongWay]: hoe vaak achter elkaar de koers van het toestel tegen het traject in ging
+    // (en waar dat begon), hoe vaak weer mee, en de verste en de laagste plek op het traject.
+    private var againstCount = 0
+    private var againstFrom = 0.0
+    private var withCount = 0
+    private var peak: Double? = null
+    private var trough = 0.0
 
     /**
      * Vanaf hier telt de route als 'bij het einde'. Wie de route nog niet gereden heeft en daar is
@@ -269,16 +294,17 @@ class RouteProgress(val track: RouteTrack) {
      */
     private val endZone = track.length - minOf(END_ZONE_M, track.length / 2)
 
-    fun update(fix: Fix) {
+    /** Nieuwe positie; [gpsBearing] is de koers van het toestel als het (snel genoeg) beweegt. */
+    fun update(fix: Fix, gpsBearing: Float? = null) {
         // Bij een onnauwkeurige positie niet te snel 'van de route af' melden.
         val threshold = max(OFF_ROUTE_M, fix.accuracy)
         val current = along
-        val near = current?.let { track.match(fix.lat, fix.lon, it - BEHIND_M, it + AHEAD_M, it - JITTER_M) }
+        val near = current?.let { track.match(fix.lat, fix.lon, it - BEHIND_M, it + AHEAD_M, it - JITTER_M, gpsBearing) }
         if (near != null && near.offset <= threshold) {
             accept(near, onRoute = true)
         } else {
             // Ver van de vorige plek (begin, na een omweg of na lang scherm-uit): het hele traject.
-            val any = track.match(fix.lat, fix.lon, preferFrom = current?.minus(JITTER_M) ?: 0.0) ?: return
+            val any = track.match(fix.lat, fix.lon, preferFrom = current?.minus(JITTER_M) ?: 0.0, heading = gpsBearing) ?: return
             val on = any.offset <= threshold
             if (current == null || on) accept(any, on) else {
                 offset = any.offset
@@ -286,6 +312,57 @@ class RouteProgress(val track: RouteTrack) {
             }
         }
         rejoin = if (onRoute) null else along?.let { rejoinFrom(fix, it) }
+        checkDirection(gpsBearing)
+    }
+
+    /**
+     * Verkeerd om: de koers van het toestel gaat een paar keer achter elkaar tegen het traject in
+     * én de plek op het traject loopt terug, of (ook langzaam of zonder koers) de plek is flink
+     * teruggelopen. Weer goed zodra de koers een paar keer meegaat of je weer een stuk vooruit bent.
+     * Alleen op de route; ernaast wijst het terugkeerpunt de weg.
+     */
+    private fun checkDirection(gpsBearing: Float?) {
+        val a = along
+        if (!onRoute || a == null) {
+            wrongWay = false
+            againstCount = 0
+            withCount = 0
+            peak = null
+            return
+        }
+        val routeBearing = track.bearingAt(a)
+        if (gpsBearing != null && routeBearing != null) {
+            val diff = RouteTrack.angleBetween(gpsBearing, routeBearing)
+            when {
+                diff >= AGAINST_DEG -> {
+                    if (againstCount == 0) againstFrom = a
+                    againstCount++
+                    withCount = 0
+                }
+                diff <= ALONG_DEG -> {
+                    withCount++
+                    againstCount = 0
+                }
+                else -> withCount = 0
+            }
+        }
+        val top = maxOf(peak ?: a, a)
+        if (wrongWay) {
+            trough = minOf(trough, a)
+            if (withCount >= WITH_FIXES || a >= trough + RESUME_M) {
+                wrongWay = false
+                againstCount = 0
+                peak = a
+            }
+        } else {
+            peak = top
+            val turned = againstCount >= AGAINST_FIXES && a <= againstFrom - AGAINST_BACK_M
+            if (turned || a <= top - BACKTRACK_M) {
+                wrongWay = true
+                trough = a
+                withCount = 0
+            }
+        }
     }
 
     private fun accept(m: TrackMatch, onRoute: Boolean) {
@@ -318,6 +395,19 @@ class RouteProgress(val track: RouteTrack) {
         private const val JITTER_M = 20.0
         /** Zo dicht bij het einde begin je niet: eerst naar het begin (hooguit de helft van de route). */
         private const val END_ZONE_M = 100.0
+
+        /** Koers van het toestel die zoveel graden of meer van het traject afwijkt gaat ertegenin. */
+        private const val AGAINST_DEG = 120f
+        /** Koers die hooguit zoveel graden afwijkt gaat mee. */
+        private const val ALONG_DEG = 60f
+        private const val AGAINST_FIXES = 3
+        /** …en de plek op het traject moet dan minstens zoveel meter teruggelopen zijn (niet bij een haarspeldbocht). */
+        private const val AGAINST_BACK_M = 10.0
+        /** Zonder koers: zoveel meter terug op het traject vanaf het verste punt is verkeerd om. */
+        private const val BACKTRACK_M = 40.0
+        private const val WITH_FIXES = 2
+        /** Zoveel meter weer vooruit en je gaat de goede kant op. */
+        private const val RESUME_M = 15.0
     }
 }
 

@@ -121,6 +121,7 @@ fun NavigationMap(
                 override fun onScaleBegin(detector: StandardScaleGestureDetector) {
                     scaling[0] = true
                     zoomedOffRoute[0] = true
+                    zoomInOnFollow[0] = false
                 }
                 override fun onScale(detector: StandardScaleGestureDetector) = Unit
                 override fun onScaleEnd(detector: StandardScaleGestureDetector) { scaling[0] = false }
@@ -176,7 +177,9 @@ fun NavigationMap(
         } else {
             zoomedOffRoute[0] = false
             val z = if (zoomInOnFollow[0]) maxOf(current.zoom, FOLLOW_ZOOM) else current.zoom
-            zoomInOnFollow[0] = false
+            // Pas klaar als de kaart echt ingezoomd is: een afgebroken animatie (kaart nog aan het
+            // laden, routeoverzicht) zou hem anders op landniveau laten staan.
+            if (current.zoom >= FOLLOW_ZOOM - 0.5) zoomInOnFollow[0] = false
             z
         }
         // Eigen positie op ~70% van de hoogte: meer zicht op wat komt.

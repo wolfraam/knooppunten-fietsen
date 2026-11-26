@@ -38,6 +38,8 @@ import org.maplibre.android.style.layers.PropertyFactory.lineColor
 import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
 import org.maplibre.android.style.layers.PropertyFactory.lineJoin
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.layers.PropertyFactory.symbolPlacement
+import org.maplibre.android.style.layers.PropertyFactory.symbolSpacing
 import org.maplibre.android.style.layers.PropertyFactory.textAllowOverlap
 import org.maplibre.android.style.layers.PropertyFactory.textColor
 import org.maplibre.android.style.layers.PropertyFactory.textField
@@ -68,6 +70,13 @@ class NavigationLayers(
     private val nodeSource = GeoJsonSource(NODES)
     private val positionSource = GeoJsonSource(POSITION)
     private val rejoinSource = GeoJsonSource(REJOIN)
+    // Het hele traject, één keer gezet: zo blijven de richtingspijltjes op hun plek staan.
+    private val directionSource = GeoJsonSource(
+        DIRECTION,
+        Feature.fromGeometry(
+            LineString.fromLngLats((0 until track.vertexCount).map { Point.fromLngLat(track.lon(it), track.lat(it)) }),
+        ),
+    )
 
     // Alleen opnieuw opbouwen wat echt veranderd is: het traject is de duurste bron.
     private var routeDrawn = false
@@ -79,8 +88,10 @@ class NavigationLayers(
         style.addSource(nodeSource)
         style.addSource(positionSource)
         style.addSource(rejoinSource)
+        style.addSource(directionSource)
         style.addImage(ARROW, arrowBitmap())
         style.addImage(DOT, dotBitmap())
+        style.addImage(CHEVRON, chevronBitmap())
 
         val done = eq(get(DONE), literal(true))
         val todo = eq(get(DONE), literal(false))
@@ -89,6 +100,17 @@ class NavigationLayers(
         // Het komende deel boven het gereden deel: bij heen-en-terug over dezelfde weg telt wat nog komt.
         style.addLayer(routeLine("route-todo-rand", WHITE, 10f).withFilter(todo))
         style.addLayer(routeLine("route-todo", GREEN, 6f).withFilter(todo))
+        // Pijltjes op de lijn in de richting van de route: zo zie je ook op de kaart welke kant je op moet.
+        style.addLayer(
+            SymbolLayer("route-richting", DIRECTION).withProperties(
+                symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
+                symbolSpacing(CHEVRON_SPACING_DP),
+                iconImage(CHEVRON),
+                iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                iconAllowOverlap(true),
+                iconIgnorePlacement(true),
+            ),
+        )
 
         // Naast de route: stippellijn hemelsbreed naar het terugkeerpunt, met een stip op de route.
         style.addLayer(
@@ -292,6 +314,31 @@ class NavigationLayers(
         return bitmap
     }
 
+    /**
+     * Witte pijlpunt met donkergroene rand, naar rechts: MapLibre legt de rechterkant langs de
+     * looprichting van de lijn. Door de rand ook zichtbaar op de witte rand van de lijn.
+     */
+    private fun chevronBitmap(): Bitmap {
+        val bitmap = newBitmap(20f)
+        val c = bitmap.width / 2f
+        val head = Path().apply {
+            moveTo(c + dp(5.5f), c)
+            lineTo(c - dp(5f), c - dp(6f))
+            lineTo(c - dp(2f), c)
+            lineTo(c - dp(5f), c + dp(6f))
+            close()
+        }
+        val canvas = Canvas(bitmap)
+        canvas.drawPath(head, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = DARK_GREEN
+            strokeWidth = dp(3f)
+            strokeJoin = Paint.Join.ROUND
+        })
+        canvas.drawPath(head, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = WHITE })
+        return bitmap
+    }
+
     private fun dotBitmap(): Bitmap {
         val bitmap = newBitmap(22f)
         val c = bitmap.width / 2f
@@ -311,8 +358,12 @@ class NavigationLayers(
         const val NODES = "nav-knooppunten"
         const val POSITION = "nav-positie"
         const val REJOIN = "nav-terug"
+        const val DIRECTION = "nav-richting-lijn"
         const val ARROW = "nav-pijl"
         const val DOT = "nav-stip"
+        const val CHEVRON = "nav-richting"
+        /** Afstand tussen de richtingspijltjes op de route. */
+        const val CHEVRON_SPACING_DP = 90f
 
         const val DONE = "gereden"
         const val STATE = "status"
@@ -331,6 +382,7 @@ class NavigationLayers(
         const val EARTH_CIRCUMFERENCE = 40_075_016.686
 
         const val GREEN = 0xFF1E7348.toInt()
+        const val DARK_GREEN = 0xFF124A2E.toInt()
         const val GREY = 0xFF9AA59F.toInt()
         const val ORANGE = 0xFFC2410C.toInt()
         const val ORANGE_GLOW = 0x55C2410C
