@@ -26,12 +26,19 @@ class KnooppuntOverlay(
 ) : Overlay() {
 
     var route: List<Long> = emptyList()
+    /** Routeknooppunten die alleen als automatisch tussenpunt voorkomen: lichter getekend. */
+    var autoOnly: Set<Long> = emptySet()
     var suggestions: Set<Long> = emptySet()
     /** Knooppunten vóór en na de invoegpositie: de gestippelde oranje lijn. */
     var gap: Pair<Long, Long>? = null
     /** Het knooppunt vlak vóór de invoegpositie. */
     var anchor: Long? = null
     var onTap: (Knooppunt) -> Unit = {}
+    /**
+     * Tik op de routelijn (niet op een knooppunt): [position] is de invoegpositie tussen
+     * `route[position - 1]` en `route[position]`, [at] de plek van de tik.
+     */
+    var onRouteTap: (position: Int, at: GeoPoint) -> Unit = { _, _ -> }
 
     private var drawn: List<Triple<Knooppunt, Float, Float>> = emptyList()
     private val tmp = Point()
@@ -162,11 +169,16 @@ class KnooppuntOverlay(
             projection.px(k, tmp)
             val x = tmp.x.toFloat(); val y = tmp.y.toFloat()
             val inRoute = k.id in steps
+            val auto = k.id in autoOnly
             when {
                 k.id == anchor -> canvas.drawCircle(x, y, r + dp(5f), anchorRing)
                 k.id in suggestions -> canvas.drawCircle(x, y, r + dp(5f), ring)
             }
-            fill.color = if (inRoute) GREEN else 0xFFFFFFFF.toInt()
+            fill.color = when {
+                auto -> AUTO_FILL
+                inRoute -> GREEN
+                else -> 0xFFFFFFFF.toInt()
+            }
             canvas.drawCircle(x, y, r, fill)
             border.color = when {
                 k.id == anchor -> ORANGE
@@ -174,7 +186,7 @@ class KnooppuntOverlay(
                 else -> 0xFF6E8B78.toInt()
             }
             canvas.drawCircle(x, y, r, border)
-            text.color = if (inRoute) 0xFFFFFFFF.toInt() else INK
+            text.color = if (inRoute && !auto) 0xFFFFFFFF.toInt() else INK
             canvas.drawText(k.ref, x, y - (text.descent() + text.ascent()) / 2, text)
 
             steps[k.id]?.let { list ->
@@ -194,9 +206,37 @@ class KnooppuntOverlay(
         val maxDist = dp(24f)
         val hit = drawn.minByOrNull { (_, x, y) -> (x - e.x) * (x - e.x) + (y - e.y) * (y - e.y) }
             ?.takeIf { (_, x, y) -> (x - e.x) * (x - e.x) + (y - e.y) * (y - e.y) <= maxDist * maxDist }
-            ?: return false
-        onTap(hit.first)
+        if (hit != null) {
+            onTap(hit.first)
+            return true
+        }
+        // Geen knooppunt geraakt: misschien de routelijn, om daar de invoegpositie te zetten.
+        if (route.size < 2) return false
+        val projection = mapView.projection
+        val segments = (1 until route.size).map { i ->
+            val a = network[route[i - 1]]
+            val b = network[route[i]]
+            if (a == null || b == null) null else projection.screenLine(a, b)
+        }
+        val segment = RouteHitTest.nearestSegment(e.x, e.y, segments, dp(16f)) ?: return false
+        val at = projection.fromPixels(e.x.toInt(), e.y.toInt())
+        onRouteTap(segment + 1, GeoPoint(at.latitude, at.longitude))
         return true
+    }
+
+    /** De verbinding van [from] naar [to] in schermpixels, zoals [trace] hem tekent. */
+    private fun Projection.screenLine(from: Knooppunt, to: Knooppunt): FloatArray {
+        val pts = network.path(from.id, to.id)
+        val inner = if (pts != null) (pts.size / 2 - 2).coerceAtLeast(0) else 0
+        val out = FloatArray(2 * (inner + 2))
+        px(from, tmp); out[0] = tmp.x.toFloat(); out[1] = tmp.y.toFloat()
+        for (i in 1..inner) {
+            geo.setCoords(pts!![2 * i], pts[2 * i + 1])
+            toPixels(geo, tmp)
+            out[2 * i] = tmp.x.toFloat(); out[2 * i + 1] = tmp.y.toFloat()
+        }
+        px(to, tmp); out[out.size - 2] = tmp.x.toFloat(); out[out.size - 1] = tmp.y.toFloat()
+        return out
     }
 
     companion object {
@@ -204,5 +244,8 @@ class KnooppuntOverlay(
         private const val GREEN = 0xFF1E7348.toInt()
         private const val ORANGE = 0xFFC2410C.toInt()
         private const val INK = 0xFF17211B.toInt()
+        private const val AUTO_FILL = 0xFFC9E6D3.toInt()
+        /** Vulkleur van automatische tussenpunten, voor de legenda. */
+        val AUTO_FILL_COLOR = androidx.compose.ui.graphics.Color(AUTO_FILL)
     }
 }

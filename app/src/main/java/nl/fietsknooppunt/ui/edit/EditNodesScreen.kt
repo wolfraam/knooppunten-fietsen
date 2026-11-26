@@ -65,7 +65,15 @@ import nl.fietsknooppunt.ui.theme.TimelineLine
 private sealed interface TimelineRow {
     val key: String
     data class Gap(val index: Int, val label: String) : TimelineRow { override val key = "gap$index" }
-    data class Point(val index: Int, val id: Long, val ref: String, val sub: String, val highlighted: Boolean) : TimelineRow {
+    /** [auto]: automatisch ingevuld tussenpunt in plaats van zelf gekozen. */
+    data class Point(
+        val index: Int,
+        val id: Long,
+        val ref: String,
+        val sub: String,
+        val highlighted: Boolean,
+        val auto: Boolean,
+    ) : TimelineRow {
         override val key = "p$index"
     }
     data class Marker(val text: String, val atEnd: Boolean) : TimelineRow { override val key = "marker" }
@@ -132,6 +140,7 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                     network = network,
                     state = ui.edit,
                     onTap = viewModel::onKnooppuntTapped,
+                    onRouteTap = viewModel::setInsertPosition,
                     onZoomChanged = { zoom = it },
                     focus = focus,
                     modifier = Modifier.fillMaxSize(),
@@ -151,7 +160,7 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                     val n = ui.edit.points.size
                     Text("Route · $n ${if (n == 1) "knooppunt" else "knooppunten"}", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "Tik op + om ertussen te zetten",
+                        "Tik op + of op de routelijn",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -186,6 +195,12 @@ private fun MapLegend(zoomedOut: Boolean, modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LegendItem("In route") { Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) }
+                LegendItem("Tussenpunt") {
+                    Box(
+                        Modifier.size(12.dp).background(KnooppuntOverlay.AUTO_FILL_COLOR, CircleShape)
+                            .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                    )
+                }
                 LegendItem("Verbonden") {
                     Box(
                         Modifier.size(16.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f), CircleShape),
@@ -230,12 +245,14 @@ private fun buildRows(state: EditState, refOf: (Long) -> String): List<TimelineR
             rows.add(TimelineRow.Gap(i, label))
         }
         if (i < n) {
-            val sub = when (i) {
-                0 -> "Start"
-                n - 1 -> "Einde"
+            val auto = state.route[i].auto
+            val sub = when {
+                i == 0 -> "Start"
+                i == n - 1 -> "Einde"
+                auto -> "Automatisch"
                 else -> "Stap ${i + 1}"
             }
-            rows.add(TimelineRow.Point(i, points[i], refOf(points[i]), sub, highlighted = state.lastAdded == i))
+            rows.add(TimelineRow.Point(i, points[i], refOf(points[i]), sub, highlighted = state.lastAdded == i, auto = auto))
         }
     }
     return rows
@@ -310,7 +327,7 @@ private fun GapRow(row: TimelineRow.Gap, lines: Lines, onClick: () -> Unit) {
 private fun PointRow(row: TimelineRow.Point, lines: Lines, onRemove: () -> Unit, onShow: () -> Unit) {
     val bg = if (row.highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
     Row(
-        Modifier.fillMaxWidth().height(52.dp).background(bg, RoundedCornerShape(14.dp)),
+        Modifier.fillMaxWidth().height(if (row.auto) 44.dp else 52.dp).background(bg, RoundedCornerShape(14.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -318,22 +335,41 @@ private fun PointRow(row: TimelineRow.Point, lines: Lines, onRemove: () -> Unit,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.width(44.dp).fillMaxHeight().timelineLines(lines), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier.size(36.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(row.ref, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                if (row.auto) {
+                    // Automatisch tussenpunt: kleiner en licht, zodat de zelfgekozen punten opvallen.
+                    Box(
+                        Modifier.size(28.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
+                            .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(row.ref, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                } else {
+                    Box(
+                        Modifier.size(36.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(row.ref, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    }
                 }
             }
             Spacer(Modifier.width(12.dp))
-            Text("Knooppunt ${row.ref}", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Knooppunt ${row.ref}",
+                style = if (row.auto) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium,
+                color = if (row.auto) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+            )
             Spacer(Modifier.width(8.dp))
             Text(row.sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         IconButton(onClick = onRemove) {
             Icon(
                 painterResource(R.drawable.ic_delete),
-                contentDescription = "Verwijder knooppunt ${row.ref}, stap ${row.index + 1}",
+                contentDescription = if (row.auto) {
+                    "Vermijd knooppunt ${row.ref}, stap ${row.index + 1}"
+                } else {
+                    "Verwijder knooppunt ${row.ref}, stap ${row.index + 1}"
+                },
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

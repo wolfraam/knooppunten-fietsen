@@ -71,9 +71,32 @@ class KnooppuntNetworkTest {
             assertEquals(real[a]!!.lat, p[0], 1e-4)
             assertEquals(real[b]!!.lon, p[p.size - 1], 1e-4)
         }
+        // Kortste route tussen twee verre verbonden knooppunten bestaat en loopt over verbindingen.
+        val (a, b) = edges.first()
+        val far = real.byId.values.filter { real.neighboursOf(it.id).isNotEmpty() }
+            .maxBy { KnooppuntNetwork.distance(real[a]!!.lat, real[a]!!.lon, it.lat, it.lon) }
+        real.shortestRoute(a, far.id)?.zipWithNext()?.forEach { (x, y) -> assertTrue(y in real.neighboursOf(x)) }
+        real.shortestRoute(a, b)!!.let { assertEquals(a, it.first()); assertEquals(b, it.last()) }
         real.byId.values.forEach { k ->
             assertTrue("${k.id} ligt buiten de Benelux", k.lat in 50.0..54.0 && k.lon in 3.0..8.0)
         }
+    }
+
+    @Test
+    fun shortestRoutePrefersShorterDistance() {
+        // 1 -> 2 -> 4 is korter dan 1 -> 3 -> 4 (3 ligt ver naar het oosten); 5 is los.
+        val n = KnooppuntNetwork.parse(
+            sequenceOf(
+                "N,1,1,52.00,5.00", "N,2,2,52.01,5.00", "N,3,3,52.01,5.20", "N,4,4,52.02,5.00", "N,5,5,52.03,5.00",
+                "E,1,3", "E,3,4", "E,1,2", "E,2,4",
+            )
+        )
+        assertEquals(listOf(1L, 2L, 4L), n.shortestRoute(1, 4))
+        assertEquals(listOf(4L, 2L, 1L), n.shortestRoute(4, 1))
+        assertEquals(listOf(1L, 3L), n.shortestRoute(1, 3))
+        assertNull(n.shortestRoute(1, 5))
+        assertEquals(listOf(1L, 3L, 4L), n.shortestRoute(1, 4, avoid = setOf(2L)))
+        assertNull(n.shortestRoute(1, 4, avoid = setOf(2L, 3L)))
     }
 
     @Test

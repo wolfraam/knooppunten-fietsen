@@ -32,6 +32,7 @@ fun KnooppuntMap(
     network: KnooppuntNetwork,
     state: EditState,
     onTap: (Knooppunt) -> Unit,
+    onRouteTap: (position: Int) -> Unit,
     onZoomChanged: (Double) -> Unit,
     focus: FocusRequest?,
     modifier: Modifier = Modifier,
@@ -39,6 +40,7 @@ fun KnooppuntMap(
     val context = LocalContext.current
     val density = LocalDensity.current.density
     val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnRouteTap by rememberUpdatedState(onRouteTap)
     val currentOnZoom by rememberUpdatedState(onZoomChanged)
 
     val mapView = remember {
@@ -116,11 +118,20 @@ fun KnooppuntMap(
         modifier = modifier,
         update = { view ->
             overlay.route = state.points
+            val manual = state.route.filterNot { it.auto }.mapTo(HashSet()) { it.id }
+            overlay.autoOnly = state.route.filter { it.auto && it.id !in manual }.mapTo(HashSet()) { it.id }
             overlay.anchor = state.before
             overlay.gap = state.before?.let { b -> state.after?.let { a -> b to a } }
             val base = state.before ?: state.after
             overlay.suggestions = base?.let { network.neighboursOf(it) }.orEmpty()
             overlay.onTap = { currentOnTap(it) }
+            overlay.onRouteTap = { position, at ->
+                currentOnRouteTap(position)
+                // Uitgezoomd zijn de knooppunten niet te zien; zoom in op de gekozen plek.
+                if (view.zoomLevelDouble < KnooppuntOverlay.MIN_ZOOM_NETWORK) {
+                    view.controller.animateTo(at, 14.0, null)
+                }
+            }
             view.invalidate()
         },
     )

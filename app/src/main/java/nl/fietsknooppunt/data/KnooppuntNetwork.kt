@@ -1,6 +1,12 @@
 package nl.fietsknooppunt.data
 
+import java.util.PriorityQueue
+import kotlin.math.asin
+import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** Eén fysiek fietsknooppunt. [id] is stabiel (afgeleid van OSM), [ref] is het nummer op het bordje. */
 data class Knooppunt(
@@ -24,11 +30,19 @@ class KnooppuntNetwork(
 ) {
     val byId: Map<Long, Knooppunt> = knooppunten.associateBy { it.id }
 
-    private val neighbours: Map<Long, Set<Long>> = buildMap<Long, MutableSet<Long>> {
+    /** Per knooppunt de buren met de lengte van de verbinding in meters. */
+    private val neighbours: Map<Long, Map<Long, Double>> = buildMap<Long, MutableMap<Long, Double>> {
         for ((a, b) in edges) {
-            if (a !in byId || b !in byId || a == b) continue
-            getOrPut(a) { mutableSetOf() }.add(b)
-            getOrPut(b) { mutableSetOf() }.add(a)
+            val ka = byId[a] ?: continue
+            val kb = byId[b] ?: continue
+            if (a == b) continue
+            // Nooit korter dan hemelsbreed, zodat de A*-schatting in [shortestRoute] klopt.
+            val straight = distance(ka.lat, ka.lon, kb.lat, kb.lon)
+            val length = max(straight, paths[a to b]?.let { polylineLength(decodePolyline(it)) } ?: 0.0)
+            for ((from, to) in listOf(a to b, b to a)) {
+                val m = getOrPut(from) { HashMap() }
+                m[to] = minOf(m[to] ?: Double.MAX_VALUE, length)
+            }
         }
     }
 
@@ -36,7 +50,48 @@ class KnooppuntNetwork(
 
     operator fun get(id: Long): Knooppunt? = byId[id]
 
-    fun neighboursOf(id: Long): Set<Long> = neighbours[id].orEmpty()
+    fun neighboursOf(id: Long): Set<Long> = neighbours[id]?.keys.orEmpty()
+
+    /**
+     * De kortste route over het netwerk van [from] naar [to] (A* over de lengte van de
+     * verbindingen), inclusief beide uiteinden; null als er geen verbinding is.
+     * Knooppunten in [avoid] worden overgeslagen.
+     */
+    fun shortestRoute(from: Long, to: Long, avoid: Set<Long> = emptySet()): List<Long>? {
+        val target = byId[to] ?: return null
+        if (from !in byId) return null
+        if (from == to) return listOf(from)
+        fun estimate(id: Long): Double = byId.getValue(id).let { distance(it.lat, it.lon, target.lat, target.lon) }
+
+        val dist = HashMap<Long, Double>().apply { put(from, 0.0) }
+        val previous = HashMap<Long, Long>()
+        val done = HashSet<Long>()
+        val queue = PriorityQueue<Pair<Double, Long>>(compareBy { it.first })
+        queue.add(estimate(from) to from)
+        while (queue.isNotEmpty()) {
+            val node = queue.poll()!!.second
+            if (!done.add(node)) continue
+            if (node == to) break
+            val d = dist.getValue(node)
+            for ((next, length) in neighbours[node].orEmpty()) {
+                if (next in done || (next in avoid && next != to)) continue
+                val nd = d + length
+                if (nd < (dist[next] ?: Double.MAX_VALUE)) {
+                    dist[next] = nd
+                    previous[next] = node
+                    queue.add(nd + estimate(next) to next)
+                }
+            }
+        }
+        if (to !in done) return null
+        val route = ArrayList<Long>()
+        var node: Long? = to
+        while (node != null) {
+            route.add(node)
+            node = previous[node]
+        }
+        return route.asReversed()
+    }
 
     private val decoded = HashMap<Pair<Long, Long>, DoubleArray>()
 
@@ -70,6 +125,25 @@ class KnooppuntNetwork(
 
         private fun cell(deg: Double): Int = floor(deg * CELLS_PER_DEGREE).toInt()
         private fun cellKey(row: Int, col: Int): Long = (row.toLong() shl 32) or (col.toLong() and 0xffffffffL)
+
+        private const val EARTH_RADIUS_M = 6_371_000.0
+
+        /** Afstand hemelsbreed in meters (haversine). */
+        fun distance(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+            val dLat = Math.toRadians(lat2 - lat1)
+            val dLon = Math.toRadians(lon2 - lon1)
+            val h = sin(dLat / 2).let { it * it } +
+                cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).let { it * it }
+            return 2 * EARTH_RADIUS_M * asin(sqrt(h.coerceIn(0.0, 1.0)))
+        }
+
+        private fun polylineLength(latLon: DoubleArray): Double {
+            var total = 0.0
+            for (i in 1 until latLon.size / 2) {
+                total += distance(latLon[2 * i - 2], latLon[2 * i - 1], latLon[2 * i], latLon[2 * i + 1])
+            }
+            return total
+        }
 
         private fun reversed(latLon: DoubleArray): DoubleArray {
             val out = DoubleArray(latLon.size)

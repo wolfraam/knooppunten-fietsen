@@ -1,6 +1,7 @@
 package nl.fietsknooppunt.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -11,16 +12,32 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverter
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
-/** Een fietsroute: een naam en een geordende lijst knooppunt-id's. */
+/**
+ * Een fietsroute: een naam en een geordende lijst knooppunt-id's.
+ *
+ * [autoMask] heeft per punt in [nodeIds] een `1` als het punt automatisch is ingevoegd
+ * (kortste route tussen twee zelfgekozen punten) en anders een `0`. Bij routes van vóór
+ * databaseversie 2 is het leeg: dan zijn alle punten zelfgekozen.
+ */
 @Entity(tableName = "routes")
 data class Route(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val nodeIds: List<Long> = emptyList(),
     val updatedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "") val autoMask: String = "",
 )
+
+/** Eén punt van een route; [auto] als het automatisch is ingevoegd in plaats van zelf gekozen. */
+data class RoutePoint(val id: Long, val auto: Boolean = false)
+
+fun Route.points(): List<RoutePoint> = nodeIds.mapIndexed { i, id -> RoutePoint(id, autoMask.getOrNull(i) == '1') }
+
+fun List<RoutePoint>.autoMask(): String = joinToString("") { if (it.auto) "1" else "0" }
 
 class Converters {
     @TypeConverter
@@ -48,20 +65,29 @@ interface RouteDao {
     @Query("UPDATE routes SET name = :name, updatedAt = :updatedAt WHERE id = :id")
     suspend fun rename(id: Long, name: String, updatedAt: Long = System.currentTimeMillis())
 
-    @Query("UPDATE routes SET nodeIds = :nodeIds, updatedAt = :updatedAt WHERE id = :id")
-    suspend fun updateNodes(id: Long, nodeIds: List<Long>, updatedAt: Long = System.currentTimeMillis())
+    @Query("UPDATE routes SET nodeIds = :nodeIds, autoMask = :autoMask, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateNodes(id: Long, nodeIds: List<Long>, autoMask: String, updatedAt: Long = System.currentTimeMillis())
 
     @Query("DELETE FROM routes WHERE id = :id")
     suspend fun delete(id: Long)
 }
 
-@Database(entities = [Route::class], version = 1, exportSchema = false)
+@Database(entities = [Route::class], version = 2, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class RouteDatabase : RoomDatabase() {
     abstract fun routeDao(): RouteDao
 
     companion object {
         fun create(context: Context): RouteDatabase =
-            Room.databaseBuilder(context, RouteDatabase::class.java, "routes.db").build()
+            Room.databaseBuilder(context, RouteDatabase::class.java, "routes.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
+
+        /** Versie 2: per punt bijhouden of het automatisch is ingevoegd. */
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE routes ADD COLUMN autoMask TEXT NOT NULL DEFAULT ''")
+            }
+        }
     }
 }
