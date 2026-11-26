@@ -1,12 +1,7 @@
 package nl.fietsknooppunt.ui.navigate
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,17 +10,17 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.doOnLayout
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import nl.fietsknooppunt.navigation.Fix
+import nl.fietsknooppunt.navigation.NavigateUiState
 import nl.fietsknooppunt.navigation.Rejoin
 import nl.fietsknooppunt.navigation.RouteTrack
+import nl.fietsknooppunt.ui.map.MapAttribution
+import nl.fietsknooppunt.ui.map.NL_CENTER
+import nl.fietsknooppunt.ui.map.PDOK_STYLE_URI
+import nl.fietsknooppunt.ui.map.rememberPdokMapView
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -33,8 +28,6 @@ import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.gestures.MoveGestureDetector
 import org.maplibre.android.gestures.StandardScaleGestureDetector
 import org.maplibre.android.maps.MapLibreMap
-import org.maplibre.android.maps.MapLibreMapOptions
-import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import kotlin.math.abs
 import kotlin.math.cos
@@ -61,17 +54,7 @@ fun NavigationMap(
     val currentOnUserDrag by rememberUpdatedState(onUserDrag)
     val currentOnOrientation by rememberUpdatedState(onOrientation)
 
-    val mapView = remember {
-        val options = MapLibreMapOptions.createFromAttributes(context)
-            .minZoomPreference(MIN_ZOOM)
-            .maxZoomPreference(MAX_ZOOM)
-            .camera(CameraPosition.Builder().target(LatLng(52.15, 5.3)).zoom(7.0).build())
-            // Eigen kompas en bronvermelding in Compose.
-            .compassEnabled(false)
-            .logoEnabled(false)
-            .attributionEnabled(false)
-        MapView(context, options).apply { onCreate(null) }
-    }
+    val mapView = rememberPdokMapView(MIN_ZOOM, MAX_ZOOM, CameraPosition.Builder().target(NL_CENTER).zoom(7.0).build())
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var layers by remember { mutableStateOf<NavigationLayers?>(null) }
     /** Tijdens knijpen niet aan de camera trekken. */
@@ -80,27 +63,6 @@ fun NavigationMap(
     val zoomInOnFollow = remember { booleanArrayOf(true) }
     /** Zelf gezoomd terwijl je naast de route zit: dan alleen nog uitzoomen als het terugkeerpunt buiten beeld valt. */
     val zoomedOffRoute = remember { booleanArrayOf(false) }
-
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                else -> Unit
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose {
-            lifecycle.removeObserver(observer)
-            val state = lifecycle.currentState
-            if (state.isAtLeast(Lifecycle.State.RESUMED)) mapView.onPause()
-            if (state.isAtLeast(Lifecycle.State.STARTED)) mapView.onStop()
-            mapView.onDestroy()
-        }
-    }
 
     LaunchedEffect(mapView) {
         mapView.getMapAsync { m ->
@@ -128,7 +90,7 @@ fun NavigationMap(
             })
             // Hele graden: het kompas hoeft niet bij elk beeldje opnieuw getekend te worden.
             m.addOnCameraMoveListener { currentOnOrientation(-Math.round(m.cameraPosition.bearing).toFloat()) }
-            m.setStyle(Style.Builder().fromUri(STYLE_URI)) { style ->
+            m.setStyle(Style.Builder().fromUri(PDOK_STYLE_URI)) { style ->
                 val metrics = context.resources.displayMetrics
                 layers = NavigationLayers(style, track, metrics.density, metrics.densityDpi)
             }
@@ -199,15 +161,7 @@ fun NavigationMap(
 
     Box(modifier) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
-        Text(
-            ATTRIBUTION,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFF444444),
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .background(Color.White.copy(alpha = 0.7f))
-                .padding(horizontal = 4.dp, vertical = 1.dp),
-        )
+        MapAttribution(Modifier.align(Alignment.BottomStart))
     }
 }
 
@@ -236,10 +190,6 @@ private fun fitZoom(pos: Fix, rejoin: Rejoin, bearing: Double, widthDp: Float, h
 /** Rijrichting boven (als die bekend is), anders noord boven. */
 private fun targetBearing(headingUp: Boolean, heading: Float?, map: MapLibreMap): Double =
     if (headingUp) heading?.toDouble() ?: map.cameraPosition.bearing else 0.0
-
-/** Pastelversie van de PDOK-vectorstijl; zie tools/make_pastel_style.py. */
-private const val STYLE_URI = "asset://pdok-pastel.json"
-private const val ATTRIBUTION = "© Kadaster · Knooppunten © OpenStreetMap-bijdragers"
 
 // MapLibre rekent met tegels van 512 px: zoom 15,5 hier is zoom 16,5 bij osmdroid.
 private const val MIN_ZOOM = 6.0

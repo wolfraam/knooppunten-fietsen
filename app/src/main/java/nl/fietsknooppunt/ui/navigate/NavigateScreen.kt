@@ -2,10 +2,9 @@ package nl.fietsknooppunt.ui.navigate
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -29,7 +28,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
@@ -65,31 +67,36 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.core.location.LocationListenerCompat
-import androidx.core.location.LocationManagerCompat
-import androidx.core.location.LocationRequestCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import nl.fietsknooppunt.R
-import nl.fietsknooppunt.navigation.Fix
+import nl.fietsknooppunt.navigation.LocationStatus
+import nl.fietsknooppunt.navigation.NavigateUiState
+import nl.fietsknooppunt.navigation.NavigationService
 import nl.fietsknooppunt.navigation.RouteTrack
+import nl.fietsknooppunt.navigation.TripStats
 import nl.fietsknooppunt.navigation.formatDistance
+import nl.fietsknooppunt.navigation.formatSpeed
 import nl.fietsknooppunt.ui.edit.LOCATION_PERMISSIONS
 import nl.fietsknooppunt.ui.edit.hasLocationPermission
-import nl.fietsknooppunt.ui.edit.recentKnownLocation
 import nl.fietsknooppunt.ui.theme.Orange
 
 /** Waarom er (nog) geen positie is. */
-private enum class LocationStatus { OK, NO_PERMISSION, DISABLED }
+private enum class LocationState { OK, NO_PERMISSION, DISABLED }
+
+/** Wat het navigatiescherm aan toestemming vraagt: locatie, en voor de melding (Android 13+) meldingen. */
+private val NAVIGATION_PERMISSIONS: Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) LOCATION_PERMISSIONS + Manifest.permission.POST_NOTIFICATIONS
+    else LOCATION_PERMISSIONS
 
 @Composable
-fun NavigateScreen(viewModel: NavigateViewModel, onClose: () -> Unit) {
+fun NavigateScreen(viewModel: NavigateViewModel, keepScreenOn: Boolean, onClose: () -> Unit) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    var status by remember { mutableStateOf(if (hasLocationPermission(context)) LocationStatus.OK else LocationStatus.NO_PERMISSION) }
+    var permitted by remember { mutableStateOf(hasLocationPermission(context)) }
     var askedOnce by remember { mutableStateOf(false) }
     var headingUp by remember { mutableStateOf(true) }
     var follow by remember { mutableStateOf(true) }
@@ -97,7 +104,10 @@ fun NavigateScreen(viewModel: NavigateViewModel, onClose: () -> Unit) {
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         askedOnce = true
-        if (result.values.any { it }) status = LocationStatus.OK
+        if (LOCATION_PERMISSIONS.any { result[it] == true }) {
+            permitted = true
+            NavigationService.start(context)
+        }
     }
     val requestPermission = {
         if (askedOnce) {
@@ -106,29 +116,43 @@ fun NavigateScreen(viewModel: NavigateViewModel, onClose: () -> Unit) {
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
             )
         } else {
-            permissionLauncher.launch(LOCATION_PERMISSIONS)
+            permissionLauncher.launch(NAVIGATION_PERMISSIONS)
         }
     }
+    val status = when {
+        !permitted -> LocationState.NO_PERMISSION
+        ui.locationStatus == LocationStatus.DISABLED -> LocationState.DISABLED
+        else -> LocationState.OK
+    }
 
-    KeepScreenOn()
+    // Gestopt (Stoppen hieronder of de knop in de melding): scherm sluiten.
+    val stopped = viewModel.isStopped(ui)
+    val currentOnClose by rememberUpdatedState(onClose)
+    LaunchedEffect(stopped) { if (stopped) currentOnClose() }
+
+    if (keepScreenOn) KeepScreenOn()
     LightStatusBarIcons()
-    LocationUpdates(
-        enabled = status != LocationStatus.NO_PERMISSION,
-        onLocation = { loc ->
-            val bearing = if (loc.hasBearing() && loc.hasSpeed() && loc.speed > MIN_SPEED_FOR_BEARING) loc.bearing else null
-            viewModel.onLocation(Fix(loc.latitude, loc.longitude, if (loc.hasAccuracy()) loc.accuracy.toDouble() else 0.0), bearing)
-        },
-        onStatus = { status = it },
-        onResumeCheck = {
-            if (hasLocationPermission(context)) {
-                if (status == LocationStatus.NO_PERMISSION) status = LocationStatus.OK
-            } else {
-                status = LocationStatus.NO_PERMISSION
+    // Bij elke terugkeer naar het scherm: toestemming nagaan en de service (opnieuw) starten.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                permitted = hasLocationPermission(context)
+                if (permitted && !viewModel.isStopped(viewModel.state.value)) NavigationService.start(context)
             }
-        },
-    )
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(Unit) {
-        if (status == LocationStatus.NO_PERMISSION) permissionLauncher.launch(LOCATION_PERMISSIONS)
+        val missing = NAVIGATION_PERMISSIONS.filter {
+            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+        }
+        // Alleen vragen als de locatie ontbreekt of de meldingen (eenmalig) nog niet gevraagd zijn.
+        if (missing.isNotEmpty() && (!permitted || !askedNotifications(context))) {
+            markNotificationsAsked(context)
+            permissionLauncher.launch(missing.toTypedArray())
+        }
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -165,14 +189,21 @@ fun NavigateScreen(viewModel: NavigateViewModel, onClose: () -> Unit) {
                 }
             }
         }
-        BottomPanel(ui, onClose)
+        // Stoppen stopt de navigatie; het scherm sluit dan vanzelf (zie hierboven).
+        BottomPanel(ui, onClose = viewModel::stop, onPause = viewModel::pause, onResume = viewModel::resume)
     }
 }
 
+private fun askedNotifications(context: Context): Boolean =
+    context.getSharedPreferences("toestemming", Context.MODE_PRIVATE).getBoolean("meldingen", false)
+
+private fun markNotificationsAsked(context: Context) =
+    context.getSharedPreferences("toestemming", Context.MODE_PRIVATE).edit().putBoolean("meldingen", true).apply()
+
 @Composable
-private fun TopPanel(ui: NavigateUiState, status: LocationStatus, mapOrientation: Float, onRequestPermission: () -> Unit) {
+private fun TopPanel(ui: NavigateUiState, status: LocationState, mapOrientation: Float, onRequestPermission: () -> Unit) {
     // Van de route af of verkeerd om: oranje, zodat het ook vanuit een ooghoek opvalt.
-    val warn = (ui.rejoin != null && ui.started || ui.wrongWay) && !ui.arrived && status == LocationStatus.OK
+    val warn = (ui.rejoin != null && ui.started || ui.wrongWay) && !ui.arrived && status == LocationState.OK
     val green = if (warn) Orange else MaterialTheme.colorScheme.primary
     val onGreen = if (warn) Color.White else MaterialTheme.colorScheme.onPrimary
     Box(
@@ -193,14 +224,14 @@ private fun TopPanel(ui: NavigateUiState, status: LocationStatus, mapOrientation
                     style = MaterialTheme.typography.bodyLarge,
                 )
             }
-            status == LocationStatus.NO_PERMISSION -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            status == LocationState.NO_PERMISSION -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PanelMessage("Voor navigeren is je locatie nodig.", onGreen)
                 Button(
                     onClick = onRequestPermission,
                     colors = ButtonDefaults.buttonColors(containerColor = onGreen, contentColor = green),
                 ) { Text("Toestemming geven") }
             }
-            status == LocationStatus.DISABLED -> PanelMessage("Zet locatie aan om te navigeren.", onGreen)
+            status == LocationState.DISABLED -> PanelMessage("Zet locatie aan om te navigeren.", onGreen)
             info == null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircularProgressIndicator(color = onGreen, strokeWidth = 3.dp, modifier = Modifier.size(24.dp))
                 PanelMessage("Locatie zoeken…", onGreen)
@@ -322,33 +353,80 @@ private fun NodeBadge(ref: String, size: Dp, fontSize: TextUnit, fill: Color, te
 }
 
 @Composable
-private fun BottomPanel(ui: NavigateUiState, onClose: () -> Unit) {
+private fun BottomPanel(ui: NavigateUiState, onClose: () -> Unit, onPause: () -> Unit, onResume: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val track = ui.track
-            val info = ui.info
-            val text = when {
-                track == null -> ui.routeName
-                ui.arrived -> "Route voltooid"
-                info == null -> "${track.knooppunten.size} knooppunten · ${formatDistance(track.length)}"
-                else -> "nog ${info.remainingNodes} ${if (info.remainingNodes == 1) "knooppunt" else "knooppunten"} · " +
-                    formatDistance(info.remainingDistance)
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            // Ritgegevens vanaf de eerste positie.
+            if (ui.position != null) {
+                TripRow(ui.trip, onPause, onResume)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-            Text(
-                text,
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            TextButton(onClick = onClose) {
-                Icon(painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(if (ui.arrived || track == null) "Sluiten" else "Stoppen", modifier = Modifier.padding(start = 6.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val track = ui.track
+                val info = ui.info
+                val text = when {
+                    track == null -> ui.routeName
+                    ui.arrived -> "Route voltooid"
+                    info == null -> "${track.knooppunten.size} knooppunten · ${formatDistance(track.length)}"
+                    else -> "nog ${info.remainingNodes} ${if (info.remainingNodes == 1) "knooppunt" else "knooppunten"} · " +
+                        formatDistance(info.remainingDistance)
+                }
+                Text(
+                    text,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(onClick = onClose) {
+                    Icon(painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(if (ui.arrived || track == null) "Sluiten" else "Stoppen", modifier = Modifier.padding(start = 6.dp))
+                }
             }
         }
+    }
+}
+
+/** Afgelegd, snelheid nu en gemiddeld, met een knop om de rit te pauzeren. */
+@Composable
+private fun TripRow(trip: TripStats, onPause: () -> Unit, onResume: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TripValue("Afgelegd", formatDistance(trip.distance), Modifier.weight(1f))
+        TripValue(
+            "Snelheid",
+            when {
+                trip.paused -> "pauze"
+                trip.finished -> "–"
+                else -> trip.speed?.let { formatSpeed(it) } ?: "–"
+            },
+            Modifier.weight(1f),
+        )
+        TripValue("Gemiddeld", trip.averageSpeed?.let { formatSpeed(it, decimals = 1) } ?: "–", Modifier.weight(1f))
+        if (!trip.finished) {
+            if (trip.paused) {
+                FilledTonalIconButton(onClick = onResume) {
+                    Icon(painterResource(R.drawable.ic_play), contentDescription = "Rit hervatten")
+                }
+            } else {
+                IconButton(onClick = onPause) {
+                    Icon(painterResource(R.drawable.ic_pause), contentDescription = "Rit pauzeren")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TripValue(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -428,88 +506,3 @@ private fun LightStatusBarIcons() {
         onDispose { controller.isAppearanceLightStatusBars = before }
     }
 }
-
-/**
- * Vraagt posities op (elke seconde, zo nauwkeurig mogelijk) zolang het scherm zichtbaar is
- * en [enabled] geldt. Bij scherm uit stopt het; bij terugkomen gaat het verder.
- */
-@Composable
-private fun LocationUpdates(
-    enabled: Boolean,
-    onLocation: (Location) -> Unit,
-    onStatus: (LocationStatus) -> Unit,
-    onResumeCheck: () -> Unit,
-) {
-    val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val currentOnLocation by rememberUpdatedState(onLocation)
-    val currentOnStatus by rememberUpdatedState(onStatus)
-    val currentOnResumeCheck by rememberUpdatedState(onResumeCheck)
-
-    DisposableEffect(lifecycle, enabled) {
-        val manager = context.getSystemService(LocationManager::class.java)
-        var listening = false
-        lateinit var listener: LocationListenerCompat
-
-        fun stop() {
-            if (listening) LocationManagerCompat.removeUpdates(manager, listener)
-            listening = false
-        }
-
-        fun start() {
-            stop()
-            if (!enabled || !hasLocationPermission(context)) return
-            // Ook een uitgeschakelde provider aanmelden: dan komt er een seintje als locatie weer aan gaat.
-            val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
-                PackageManager.PERMISSION_GRANTED
-            val all = manager.allProviders
-            val provider = listOfNotNull(
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) LocationManager.FUSED_PROVIDER else null,
-                if (fine) LocationManager.GPS_PROVIDER else null,
-                LocationManager.NETWORK_PROVIDER,
-            ).firstOrNull { it in all }
-            if (provider == null) {
-                currentOnStatus(LocationStatus.DISABLED)
-                return
-            }
-            val request = LocationRequestCompat.Builder(UPDATE_INTERVAL_MS)
-                .setQuality(LocationRequestCompat.QUALITY_HIGH_ACCURACY)
-                .setMinUpdateIntervalMillis(UPDATE_INTERVAL_MS / 2)
-                .build()
-            try {
-                LocationManagerCompat.requestLocationUpdates(manager, provider, request, ContextCompat.getMainExecutor(context), listener)
-                listening = true
-            } catch (_: SecurityException) {
-                currentOnStatus(LocationStatus.NO_PERMISSION)
-                return
-            }
-            val on = LocationManagerCompat.isLocationEnabled(manager)
-            currentOnStatus(if (on) LocationStatus.OK else LocationStatus.DISABLED)
-            // Meteen iets tonen terwijl de eerste echte positie onderweg is.
-            if (on) recentKnownLocation(manager, maxAgeMillis = 60_000L)?.let { currentOnLocation(it) }
-        }
-
-        listener = object : LocationListenerCompat {
-            override fun onLocationChanged(location: Location) = currentOnLocation(location)
-            override fun onProviderDisabled(provider: String) = currentOnStatus(LocationStatus.DISABLED)
-            override fun onProviderEnabled(provider: String) = currentOnStatus(LocationStatus.OK)
-        }
-
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> { currentOnResumeCheck(); start() }
-                Lifecycle.Event.ON_PAUSE -> stop()
-                else -> Unit
-            }
-        }
-        lifecycle.addObserver(observer)
-        onDispose {
-            lifecycle.removeObserver(observer)
-            stop()
-        }
-    }
-}
-
-private const val UPDATE_INTERVAL_MS = 1_000L
-/** Onder deze snelheid (m/s) is de koers van het toestel onbetrouwbaar. */
-private const val MIN_SPEED_FOR_BEARING = 1.5f

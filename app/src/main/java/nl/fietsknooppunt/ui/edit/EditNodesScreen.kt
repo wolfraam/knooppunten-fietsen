@@ -93,7 +93,7 @@ private data class Lines(val top: Boolean, val bottom: Boolean)
 fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    var zoom by remember { mutableDoubleStateOf(8.0) }
+    var zoom by remember { mutableDoubleStateOf(7.0) }
     var focus by remember { mutableStateOf<FocusRequest?>(null) }
     var locate by remember { mutableStateOf<LocateRequest?>(null) }
     val context = LocalContext.current
@@ -156,7 +156,6 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                 return@Scaffold
             }
             Column(Modifier.fillMaxSize().padding(padding)) {
-                // clipToBounds: de osmdroid-kaart tekent anders tegels en lijnen buiten zijn eigen vak.
                 Box(Modifier.fillMaxWidth().weight(0.55f).clipToBounds()) {
                     KnooppuntMap(
                         network = network,
@@ -173,7 +172,7 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                         modifier = Modifier.fillMaxSize(),
                     )
                     MapLegend(
-                        zoomedOut = zoom < KnooppuntOverlay.MIN_ZOOM_NETWORK,
+                        zoomedOut = zoom < EditMapLayers.MIN_ZOOM_NETWORK,
                         modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
                     )
                     Column(
@@ -257,7 +256,7 @@ private fun MapLegend(zoomedOut: Boolean, modifier: Modifier = Modifier) {
                 LegendItem("In route") { Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) }
                 LegendItem("Tussenpunt") {
                     Box(
-                        Modifier.size(12.dp).background(KnooppuntOverlay.AUTO_FILL_COLOR, CircleShape)
+                        Modifier.size(12.dp).background(EditMapLayers.AUTO_FILL_COLOR, CircleShape)
                             .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
                     )
                 }

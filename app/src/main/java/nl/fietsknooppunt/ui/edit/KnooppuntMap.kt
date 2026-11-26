@@ -2,17 +2,21 @@ package nl.fietsknooppunt.ui.edit
 
 import android.location.LocationManager
 import android.os.SystemClock
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.location.LocationManagerCompat
+import androidx.core.view.doOnLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -20,14 +24,17 @@ import nl.fietsknooppunt.data.Knooppunt
 import nl.fietsknooppunt.data.KnooppuntNetwork
 import nl.fietsknooppunt.data.Place
 import nl.fietsknooppunt.data.PlaceKind
-import org.osmdroid.events.MapListener
-import org.osmdroid.events.ScrollEvent
-import org.osmdroid.events.ZoomEvent
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.CopyrightOverlay
+import nl.fietsknooppunt.ui.map.MapAttribution
+import nl.fietsknooppunt.ui.map.NL_CENTER
+import nl.fietsknooppunt.ui.map.PDOK_STYLE_URI
+import nl.fietsknooppunt.ui.map.rememberPdokMapView
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.Style
+import kotlin.math.min
 
 /** Verzoek om de kaart op een knooppunt te centreren; [nonce] maakt herhaalde verzoeken uniek. */
 data class FocusRequest(val knooppunt: Knooppunt, val nonce: Long = System.nanoTime())
@@ -35,6 +42,10 @@ data class FocusRequest(val knooppunt: Knooppunt, val nonce: Long = System.nanoT
 /** Speld op een gezochte plaats; een nieuw verzoek ([nonce]) laat de kaart er ook heen gaan. */
 data class PinRequest(val place: Place, val nonce: Long = System.nanoTime())
 
+/**
+ * Kaart van het bewerkscherm: PDOK-vectorkaart via MapLibre (dezelfde stijl als bij het navigeren)
+ * met het knooppuntennetwerk, de route en de invoegpositie erop; zie [EditMapLayers].
+ */
 @Composable
 fun KnooppuntMap(
     network: KnooppuntNetwork,
@@ -52,7 +63,6 @@ fun KnooppuntMap(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val density = LocalDensity.current.density
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnRouteTap by rememberUpdatedState(onRouteTap)
     val currentOnZoom by rememberUpdatedState(onZoomChanged)
@@ -61,158 +71,170 @@ fun KnooppuntMap(
     val currentOnLocateMessage by rememberUpdatedState(onLocateMessage)
     val latestLocate by rememberUpdatedState(locate)
 
-    val mapView = remember {
-        MapView(context).apply {
-            setTileSource(PdokTiles.PASTEL)
-            // Tegels meeschalen met de schermdichtheid, anders zijn de kaartlabels piepklein.
-            isTilesScaledToDpi = true
-            setMultiTouchControls(true)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            minZoomLevel = 7.0
-            maxZoomLevel = 19.0
-            controller.setZoom(8.0)
-            controller.setCenter(GeoPoint(52.15, 5.3))
-            overlays.add(CopyrightOverlay(context))
+    val mapView = rememberPdokMapView(MIN_ZOOM, MAX_ZOOM, CameraPosition.Builder().target(NL_CENTER).zoom(START_ZOOM).build())
+    var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    var layers by remember { mutableStateOf<EditMapLayers?>(null) }
+    val tracker = remember { LocationTracker(context) }
+    /** De gebruiker heeft (ooit) toestemming gegeven: dan volgt de stip zolang het scherm zichtbaar is. */
+    var trackLocation by remember { mutableStateOf(false) }
+
+    LaunchedEffect(mapView, network) {
+        mapView.getMapAsync { m ->
+            m.uiSettings.apply {
+                // Noord blijft boven, zoals op een papieren kaart; kantelen is niet nodig.
+                isRotateGesturesEnabled = false
+                isTiltGesturesEnabled = false
+            }
+            m.addOnCameraMoveListener { currentOnZoom(m.cameraPosition.zoom) }
+            m.addOnCameraIdleListener {
+                val camera = m.cameraPosition
+                currentOnZoom(camera.zoom)
+                camera.target?.let { currentOnCenter(it.latitude, it.longitude) }
+                layers?.updateWindow(m.projection.visibleRegion.latLngBounds, camera.zoom)
+            }
+            m.addOnMapClickListener { latLng ->
+                val l = layers ?: return@addOnMapClickListener false
+                val screen = m.projection.toScreenLocation(latLng)
+                when (val hit = l.hitTest(m.projection, screen.x, screen.y)) {
+                    EditMapLayers.Hit.Pin -> currentOnPinTap()
+                    is EditMapLayers.Hit.Node -> currentOnTap(hit.knooppunt)
+                    is EditMapLayers.Hit.Route -> {
+                        currentOnRouteTap(hit.position)
+                        // Uitgezoomd zijn de knooppunten niet te zien; zoom in op de gekozen plek.
+                        if (m.cameraPosition.zoom < EditMapLayers.MIN_ZOOM_NETWORK) {
+                            m.animateCamera(CameraUpdateFactory.newLatLngZoom(hit.at, DETAIL_ZOOM))
+                        }
+                    }
+                    null -> return@addOnMapClickListener false
+                }
+                true
+            }
+            m.setStyle(Style.Builder().fromUri(PDOK_STYLE_URI)) { style ->
+                val metrics = context.resources.displayMetrics
+                layers = EditMapLayers(style, network, metrics.density, metrics.densityDpi).also {
+                    it.setLocation(tracker.last)
+                    it.updateWindow(m.projection.visibleRegion.latLngBounds, m.cameraPosition.zoom)
+                }
+            }
+            currentOnZoom(m.cameraPosition.zoom)
+            map = m
         }
     }
-    val overlay = remember(network) {
-        // Onder de copyright-regel, zodat die altijd leesbaar blijft.
-        KnooppuntOverlay(network, density).also { mapView.overlays.add(0, it) }
-    }
-    val pinOverlay = remember {
-        // Boven de knooppunten, zodat de kop van de speld eerst een tik krijgt.
-        PlacePinOverlay(density).also { mapView.overlays.add(mapView.overlays.size - 1, it) }
-    }
-    val locationOverlay = remember {
-        // Boven de knooppunten, maar onder de copyright-regel.
-        createMyLocationOverlay(context, mapView, density).also { mapView.overlays.add(mapView.overlays.size - 1, it) }
-    }
 
-    DisposableEffect(mapView) {
-        val listener = object : MapListener {
-            override fun onScroll(event: ScrollEvent?): Boolean {
-                reportCenter()
-                return false
-            }
-            override fun onZoom(event: ZoomEvent?): Boolean {
-                currentOnZoom(mapView.zoomLevelDouble)
-                reportCenter()
-                return false
-            }
-            private fun reportCenter() = mapView.mapCenter.let { currentOnCenter(it.latitude, it.longitude) }
-        }
-        mapView.addMapListener(listener)
-        currentOnZoom(mapView.zoomLevelDouble)
-        onDispose { mapView.removeMapListener(listener) }
-    }
-
+    // Stip bijwerken bij elke positie; alleen volgen zolang het scherm zichtbaar is.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(lifecycle) {
+    DisposableEffect(lifecycle, trackLocation) {
+        tracker.onUpdate = { layers?.setLocation(it) }
+        if (trackLocation && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) tracker.start()
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_RESUME -> if (trackLocation) tracker.start()
+                Lifecycle.Event.ON_PAUSE -> tracker.stop()
                 else -> Unit
             }
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            mapView.onDetach()
+            tracker.stop()
         }
     }
 
     // Eén keer bij openen: inzoomen op de bestaande route.
-    LaunchedEffect(network) {
-        val points = state.points.mapNotNull { network[it] }
+    LaunchedEffect(map, network) {
+        val m = map ?: return@LaunchedEffect
+        val points = state.points.mapNotNull { network[it] }.map { LatLng(it.lat, it.lon) }.distinct()
         if (points.isEmpty()) return@LaunchedEffect
-        val zoomToRoute = {
+        mapView.doOnLayout {
             if (points.size == 1) {
-                mapView.controller.setZoom(14.0)
-                mapView.controller.setCenter(GeoPoint(points[0].lat, points[0].lon))
+                m.moveCamera(CameraUpdateFactory.newLatLngZoom(points[0], DETAIL_ZOOM))
             } else {
-                val box = BoundingBox.fromGeoPoints(points.map { GeoPoint(it.lat, it.lon) })
-                mapView.zoomToBoundingBox(box.increaseByScale(1.4f), false)
+                // Wat ruimte rond de route, zodat de knooppunten aan de rand niet tegen de rand plakken.
+                val pad = (min(mapView.width, mapView.height) * 0.15).toInt()
+                m.moveCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(points).build(), pad))
             }
         }
-        if (mapView.width > 0) zoomToRoute() else mapView.addOnFirstLayoutListener { _, _, _, _, _ -> zoomToRoute() }
     }
 
-    LaunchedEffect(focus) {
+    LaunchedEffect(map, focus) {
+        val m = map ?: return@LaunchedEffect
         val k = focus?.knooppunt ?: return@LaunchedEffect
-        if (mapView.zoomLevelDouble < KnooppuntOverlay.MIN_ZOOM_NETWORK) mapView.controller.setZoom(14.0)
-        mapView.controller.animateTo(GeoPoint(k.lat, k.lon))
-    }
-
-    LaunchedEffect(pin) {
-        val place = pin?.place ?: return@LaunchedEffect
-        val zoomTo = {
-            // Ver genoeg ingezoomd om de knooppunten rond de plaats te zien; steden zijn groter.
-            val zoom = if (place.kind == PlaceKind.CITY) 13.0 else 14.0
-            mapView.controller.stopAnimation(false)
-            mapView.controller.animateTo(GeoPoint(place.lat, place.lon), zoom, null)
+        val target = LatLng(k.lat, k.lon)
+        val update = if (m.cameraPosition.zoom < EditMapLayers.MIN_ZOOM_NETWORK) {
+            CameraUpdateFactory.newLatLngZoom(target, DETAIL_ZOOM)
+        } else {
+            CameraUpdateFactory.newLatLng(target)
         }
-        if (mapView.width > 0) zoomTo() else mapView.addOnFirstLayoutListener { _, _, _, _, _ -> zoomTo() }
+        m.animateCamera(update)
     }
 
-    LaunchedEffect(locate) {
+    LaunchedEffect(layers, pin) {
+        layers?.setPlace(pin?.place)
+    }
+
+    LaunchedEffect(map, pin) {
+        val m = map ?: return@LaunchedEffect
+        val place = pin?.place ?: return@LaunchedEffect
+        // Ver genoeg ingezoomd om de knooppunten rond de plaats te zien; steden zijn groter.
+        val zoom = if (place.kind == PlaceKind.CITY) DETAIL_ZOOM - 1 else DETAIL_ZOOM
+        mapView.doOnLayout { m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(place.lat, place.lon), zoom)) }
+    }
+
+    LaunchedEffect(map, locate) {
         // Stip tonen zodra er toestemming is, ook zonder dat er op de knop is gedrukt.
         if (!hasLocationPermission(context)) return@LaunchedEffect
-        if (!locationOverlay.isMyLocationEnabled) locationOverlay.enableMyLocation()
+        trackLocation = true
         val request = locate ?: return@LaunchedEffect
+        val m = map ?: return@LaunchedEffect
 
         val manager = context.getSystemService(LocationManager::class.java)
         if (!LocationManagerCompat.isLocationEnabled(manager)) {
             currentOnLocateMessage("Zet locatie aan om je positie op de kaart te zien")
             return@LaunchedEffect
         }
-        val zoomTo = { point: GeoPoint ->
-            // osmdroid annuleert een lopende kaartanimatie of veegbeweging niet zelf bij een nieuwe
-            // animateTo; die liepen dan tegelijk door. Eerst stoppen, dan naar de locatie.
-            mapView.controller.stopAnimation(false)
-            mapView.controller.animateTo(point, maxOf(mapView.zoomLevelDouble, LOCATE_ZOOM), null)
+        val zoomTo = { lat: Double, lon: Double ->
+            m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), maxOf(m.cameraPosition.zoom, LOCATE_ZOOM)))
         }
-        val known = locationOverlay.myLocation ?: recentKnownLocation(manager)?.let { GeoPoint(it) }
+        val known = tracker.last ?: recentKnownLocation(manager)
         if (known != null) {
-            zoomTo(known)
+            zoomTo(known.latitude, known.longitude)
             return@LaunchedEffect
         }
         currentOnLocateMessage("Locatie zoeken…")
-        locationOverlay.runOnFirstFix {
-            // Draait op een achtergrondthread. Niet meer verspringen als er intussen een nieuwer
-            // verzoek is of het zo lang duurde dat de gebruiker waarschijnlijk al verder is.
-            mapView.post {
-                val fresh = SystemClock.elapsedRealtime() - request.requestedAt <= LOCATE_TIMEOUT_MS
-                if (latestLocate === request && fresh) locationOverlay.myLocation?.let(zoomTo)
-            }
+        tracker.runOnFirstFix { fix ->
+            // Niet meer verspringen als er intussen een nieuwer verzoek is of het zo lang duurde
+            // dat de gebruiker waarschijnlijk al verder is.
+            val fresh = SystemClock.elapsedRealtime() - request.requestedAt <= LOCATE_TIMEOUT_MS
+            if (latestLocate === request && fresh) zoomTo(fix.latitude, fix.longitude)
         }
     }
 
-    AndroidView(
-        factory = { mapView },
-        modifier = modifier,
-        update = { view ->
-            overlay.route = state.points
-            val manual = state.route.filterNot { it.auto }.mapTo(HashSet()) { it.id }
-            overlay.autoOnly = state.route.filter { it.auto && it.id !in manual }.mapTo(HashSet()) { it.id }
-            overlay.anchor = state.before
-            overlay.gap = state.before?.let { b -> state.after?.let { a -> b to a } }
-            val base = state.before ?: state.after
-            overlay.suggestions = base?.let { network.neighboursOf(it) }.orEmpty()
-            overlay.onTap = { currentOnTap(it) }
-            pinOverlay.place = pin?.place
-            pinOverlay.onTap = { currentOnPinTap() }
-            overlay.onRouteTap = { position, at ->
-                currentOnRouteTap(position)
-                // Uitgezoomd zijn de knooppunten niet te zien; zoom in op de gekozen plek.
-                if (view.zoomLevelDouble < KnooppuntOverlay.MIN_ZOOM_NETWORK) {
-                    view.controller.animateTo(at, 14.0, null)
-                }
-            }
-            view.invalidate()
-        },
-    )
+    LaunchedEffect(layers, state) {
+        val l = layers ?: return@LaunchedEffect
+        val manual = state.route.filterNot { it.auto }.mapTo(HashSet()) { it.id }
+        val base = state.before ?: state.after
+        l.setMarks(
+            EditMapLayers.Marks(
+                route = state.points,
+                autoOnly = state.route.filter { it.auto && it.id !in manual }.mapTo(HashSet()) { it.id },
+                suggestions = base?.let { network.neighboursOf(it) }.orEmpty(),
+                gap = state.before?.let { b -> state.after?.let { a -> b to a } },
+                anchor = state.before,
+            ),
+        )
+    }
+
+    Box(modifier) {
+        AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
+        MapAttribution(Modifier.align(Alignment.BottomStart))
+    }
 }
 
-private const val LOCATE_ZOOM = 15.0
+// MapLibre rekent met tegels van 512 px: zoom 13 hier is zoom 14 bij een kaart met tegels van 256 px.
+private const val MIN_ZOOM = 6.0
+private const val MAX_ZOOM = 18.0
+private const val START_ZOOM = 7.0
+/** Ingezoomd op één knooppunt of plaats: de knooppunten eromheen zijn goed te zien. */
+private const val DETAIL_ZOOM = 13.0
+private const val LOCATE_ZOOM = 14.0
 private const val LOCATE_TIMEOUT_MS = 30_000L

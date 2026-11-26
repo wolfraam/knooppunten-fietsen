@@ -23,6 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -43,24 +44,37 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import nl.fietsknooppunt.R
 import nl.fietsknooppunt.data.KnooppuntRepository
 import nl.fietsknooppunt.data.RouteDao
+import nl.fietsknooppunt.navigation.RouteTrack
+import nl.fietsknooppunt.navigation.formatDistance
+import nl.fietsknooppunt.ui.routes.rememberGpxExport
 
-data class RouteDetail(val name: String, val refs: List<String>)
+/** [length] in meters over de weg; null zolang het netwerk laadt of zonder knooppunten. */
+data class RouteDetail(val id: Long, val name: String, val refs: List<String>, val length: Double?)
 
 class RouteDetailViewModel(private val routeId: Long, private val dao: RouteDao, knooppunten: KnooppuntRepository) : ViewModel() {
     /** `null` zolang er geladen wordt of als de route niet (meer) bestaat. */
     val route: StateFlow<RouteDetail?> =
         combine(dao.observe(routeId), flow { emit(null); emit(knooppunten.network()) }) { route, network ->
-            route?.let { r -> RouteDetail(r.name, r.nodeIds.map { network?.get(it)?.ref ?: "…" }) }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+            route?.let { r ->
+                RouteDetail(
+                    id = r.id,
+                    name = r.name,
+                    refs = r.nodeIds.map { network?.get(it)?.ref ?: "…" },
+                    length = network?.let { RouteTrack.build(it, r.nodeIds)?.length },
+                )
+            }
+        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     fun delete(onDone: () -> Unit) {
         viewModelScope.launch {
@@ -81,6 +95,7 @@ fun RouteDetailScreen(
 ) {
     val route by viewModel.route.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf(false) }
+    val gpx = rememberGpxExport()
 
     Scaffold(
         topBar = {
@@ -111,7 +126,7 @@ fun RouteDetailScreen(
                     }
                 }
             }
-            Section(title = "Knooppunten") {
+            Section(title = r.length?.let { "Knooppunten · ${formatDistance(it)}" } ?: "Knooppunten") {
                 if (r.refs.isEmpty()) {
                     Text("Deze route heeft nog geen knooppunten.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
@@ -133,6 +148,25 @@ fun RouteDetailScreen(
                 }
                 FilledTonalButton(onClick = onEditNodes, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
                     Text("Knooppunten bewerken")
+                }
+            }
+            if (r.refs.isNotEmpty()) {
+                Section(title = "GPX-bestand") {
+                    Text(
+                        "Het traject en de knooppunten, voor bijvoorbeeld een fietscomputer, Garmin of Komoot.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { gpx.save(r.id) }, modifier = Modifier.weight(1f)) {
+                            Icon(painterResource(R.drawable.ic_download), contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Opslaan", modifier = Modifier.padding(start = 8.dp))
+                        }
+                        OutlinedButton(onClick = { gpx.share(r.id) }, modifier = Modifier.weight(1f)) {
+                            Icon(painterResource(R.drawable.ic_share), contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Delen", modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
                 }
             }
             Button(

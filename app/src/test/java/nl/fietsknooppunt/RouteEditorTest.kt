@@ -52,13 +52,14 @@ class RouteEditorTest {
     }
 
     @Test
-    fun addInsertsAtPositionAndAdvances() {
+    fun addInsertsAtPositionThenReturnsToEnd() {
         val start = RouteEditor.setInsertPosition(manual(1, 2, 3), 1)
         val s1 = added(RouteEditor.add(start, 10))
         assertEquals(listOf(1L, 10L, 2L, 3L), s1.points)
-        assertEquals(2, s1.insertAt)
+        assertNull(s1.insertAt)
+        assertEquals(3L, s1.before)
         val s2 = added(RouteEditor.add(s1, 11))
-        assertEquals(listOf(1L, 10L, 11L, 2L, 3L), s2.points)
+        assertEquals(listOf(1L, 10L, 2L, 3L, 11L), s2.points)
     }
 
     @Test
@@ -93,9 +94,9 @@ class RouteEditorTest {
         assertEquals(listOf(10L, 20L, 30L, 35L, 45L, 50L), s1.points)
         assertEquals(listOf(20L, 30L, 45L), s1.autoIds)
         assertEquals(3, s1.lastAdded)
-        assertEquals(4, s1.insertAt)
-        // 45 tikken maakt het automatische punt zelfgekozen, zonder omweg.
-        val s2 = added(RouteEditor.add(s1, 45, router))
+        assertNull(s1.insertAt)
+        // Weer achter 35 invoegen en 45 tikken maakt het automatische punt zelfgekozen, zonder omweg.
+        val s2 = added(RouteEditor.add(RouteEditor.setInsertPosition(s1, 4), 45, router))
         assertEquals(listOf(10L, 20L, 30L, 35L, 45L, 50L), s2.points)
         assertEquals(listOf(20L, 30L), s2.autoIds)
         // Eén keer ongedaan maken haalt één tik weg.

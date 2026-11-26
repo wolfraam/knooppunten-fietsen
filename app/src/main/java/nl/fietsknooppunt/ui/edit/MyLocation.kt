@@ -3,17 +3,14 @@ package nl.fietsknooppunt.ui.edit
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
-import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
+import androidx.core.location.LocationListenerCompat
+import androidx.core.location.LocationManagerCompat
+import androidx.core.location.LocationRequestCompat
 
 /** Verzoek om de kaart naar de eigen locatie te brengen; [nonce] maakt herhaalde verzoeken uniek. */
 data class LocateRequest(val nonce: Long = System.nanoTime()) {
@@ -30,19 +27,64 @@ fun hasLocationPermission(context: Context): Boolean = LOCATION_PERMISSIONS.any 
     ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
 }
 
-/** Overlay met een blauwe stip op de eigen locatie; zet hem pas aan met toestemming. */
-internal fun createMyLocationOverlay(context: Context, mapView: MapView, density: Float): MyLocationNewOverlay {
-    val provider = GpsMyLocationProvider(context).apply {
-        // De fused provider geeft op nieuwere toestellen veel sneller een eerste positie dan gps.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) addLocationSource(LocationManager.FUSED_PROVIDER)
+/**
+ * Volgt de eigen locatie voor de stip op de bewerkkaart, zolang [start] aan staat (alleen met
+ * toestemming). Meldingen komen op de hoofdthread binnen via [onUpdate].
+ */
+internal class LocationTracker(private val context: Context) {
+    private val manager = context.getSystemService(LocationManager::class.java)
+    private var listening = false
+    private val firstFix = ArrayList<(Location) -> Unit>()
+
+    var last: Location? = null
+        private set
+    var onUpdate: (Location) -> Unit = {}
+
+    private val listener = LocationListenerCompat { location ->
+        last = location
+        onUpdate(location)
+        val waiting = firstFix.toList()
+        firstFix.clear()
+        waiting.forEach { it(location) }
     }
-    return MyLocationNewOverlay(provider, mapView).apply {
-        val dot = locationDot(density)
-        setPersonIcon(dot)
-        setDirectionIcon(dot)
-        setPersonAnchor(0.5f, 0.5f)
-        setDirectionAnchor(0.5f, 0.5f)
-        setDrawAccuracyEnabled(true)
+
+    fun start() {
+        if (listening || !hasLocationPermission(context)) return
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val all = manager.allProviders
+        // De fused provider geeft op nieuwere toestellen veel sneller een eerste positie dan gps;
+        // zonder die provider gps én netwerk, zodat er snel een grove positie is.
+        val providers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in all) {
+            listOf(LocationManager.FUSED_PROVIDER)
+        } else {
+            listOfNotNull(if (fine) LocationManager.GPS_PROVIDER else null, LocationManager.NETWORK_PROVIDER).filter { it in all }
+        }
+        val request = LocationRequestCompat.Builder(UPDATE_INTERVAL_MS)
+            .setQuality(LocationRequestCompat.QUALITY_HIGH_ACCURACY)
+            .build()
+        try {
+            for (provider in providers) {
+                LocationManagerCompat.requestLocationUpdates(manager, provider, request, ContextCompat.getMainExecutor(context), listener)
+            }
+            listening = providers.isNotEmpty()
+        } catch (_: SecurityException) {
+            stop()
+        }
+    }
+
+    fun stop() {
+        if (listening) LocationManagerCompat.removeUpdates(manager, listener)
+        listening = false
+    }
+
+    /** Voert [action] uit bij de eerstvolgende positie. */
+    fun runOnFirstFix(action: (Location) -> Unit) {
+        firstFix += action
+    }
+
+    private companion object {
+        const val UPDATE_INTERVAL_MS = 2_000L
     }
 }
 
@@ -59,19 +101,4 @@ internal fun recentKnownLocation(manager: LocationManager, maxAgeMillis: Long = 
         }
         .filter { (now - it.elapsedRealtimeNanos) / 1_000_000 <= maxAgeMillis }
         .maxByOrNull { it.elapsedRealtimeNanos }
-}
-
-private fun locationDot(density: Float): Bitmap {
-    val size = (22 * density).toInt()
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    val c = size / 2f
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    paint.color = 0x40000000
-    canvas.drawCircle(c, c, c, paint)
-    paint.color = 0xFFFFFFFF.toInt()
-    canvas.drawCircle(c, c, c - 1 * density, paint)
-    paint.color = 0xFF1A73E8.toInt()
-    canvas.drawCircle(c, c, c - 4 * density, paint)
-    return bitmap
 }

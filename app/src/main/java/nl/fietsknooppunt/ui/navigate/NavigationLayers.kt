@@ -7,6 +7,7 @@ import android.graphics.Path
 import nl.fietsknooppunt.navigation.Fix
 import nl.fietsknooppunt.navigation.Rejoin
 import nl.fietsknooppunt.navigation.RouteTrack
+import nl.fietsknooppunt.ui.map.PDOK_BOLD_FONT
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression.coalesce
 import org.maplibre.android.style.expressions.Expression.eq
@@ -188,7 +189,7 @@ class NavigationLayers(
         style.addLayer(
             SymbolLayer("knooppunt-$state-nummer", NODES).withFilter(filter).withProperties(
                 textField(get(REF)),
-                textFont(arrayOf(BOLD_FONT)),
+                textFont(arrayOf(PDOK_BOLD_FONT)),
                 textSize(textSize),
                 textColor(WHITE),
                 textAllowOverlap(true),
@@ -375,8 +376,6 @@ class NavigationLayers(
         const val UPCOMING = "komend"
         const val NEXT = "volgend"
 
-        /** Lettertype dat de PDOK-glyphserver levert. */
-        const val BOLD_FONT = "Liberation Sans Bold"
         /** Het traject pas opnieuw opbouwen na zoveel meter voortgang. */
         const val ROUTE_STEP_M = 1.0
         const val EARTH_CIRCUMFERENCE = 40_075_016.686

@@ -5,7 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -24,6 +26,7 @@ import nl.fietsknooppunt.ui.route.RouteDetailScreen
 import nl.fietsknooppunt.ui.route.RouteDetailViewModel
 import nl.fietsknooppunt.ui.routes.RouteListScreen
 import nl.fietsknooppunt.ui.routes.RouteListViewModel
+import nl.fietsknooppunt.ui.settings.SettingsScreen
 import nl.fietsknooppunt.ui.theme.FietsknooppuntTheme
 
 class MainActivity : ComponentActivity() {
@@ -52,7 +55,11 @@ private fun AppNavigation() {
                 vm,
                 onOpen = { id -> nav.navigate("route/$id") },
                 onNavigate = { id -> nav.navigate("route/$id/navigeren") },
+                onSettings = { nav.navigate("instellingen") },
             )
+        }
+        composable("instellingen") {
+            SettingsScreen(app.settings, onBack = { nav.popBackStack() })
         }
         composable("route/{id}", arguments = idArg) { entry ->
             val id = entry.arguments!!.getLong("id")
@@ -84,9 +91,10 @@ private fun AppNavigation() {
         composable("route/{id}/navigeren", arguments = idArg) { entry ->
             val id = entry.arguments!!.getLong("id")
             val vm: NavigateViewModel = viewModel(factory = viewModelFactory {
-                initializer { NavigateViewModel(id, dao, app.knooppunten) }
+                initializer { NavigateViewModel(id, app.navigation) }
             })
-            NavigateScreen(vm, onClose = { nav.popBackStack() })
+            val mode by app.settings.navigationMode.collectAsStateWithLifecycle()
+            NavigateScreen(vm, keepScreenOn = mode.keepScreenOn, onClose = { nav.popBackStack() })
         }
     }
 }

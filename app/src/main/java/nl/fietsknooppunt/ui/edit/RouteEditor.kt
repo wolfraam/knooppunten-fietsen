@@ -85,9 +85,8 @@ object RouteEditor {
         return AddResult.Added(
             state.copy(
                 route = newRoute,
-                // Bij invoegen tussen twee punten blijft de positie achter het nieuwe punt staan,
-                // zodat je meerdere punten achter elkaar kunt tussenvoegen.
-                insertAt = state.insertAt?.let { (index + 1).takeIf { it < newRoute.size } },
+                // Na tussenvoegen gaat de positie terug naar het einde: daar bouw je meestal verder.
+                insertAt = null,
                 history = state.pushHistory(),
                 lastAdded = index,
             ),
