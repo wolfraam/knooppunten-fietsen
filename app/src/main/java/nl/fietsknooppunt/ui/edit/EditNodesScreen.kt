@@ -201,14 +201,6 @@ private fun MapLegend(zoomedOut: Boolean, modifier: Modifier = Modifier) {
                             .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
                     )
                 }
-                LegendItem("Verbonden") {
-                    Box(
-                        Modifier.size(16.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.28f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(Modifier.size(10.dp).background(Color.White, CircleShape).border(2.dp, MaterialTheme.colorScheme.primary, CircleShape))
-                    }
-                }
             }
         }
     }
