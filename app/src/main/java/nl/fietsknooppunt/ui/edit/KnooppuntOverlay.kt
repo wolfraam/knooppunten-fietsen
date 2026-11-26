@@ -3,6 +3,7 @@ package nl.fietsknooppunt.ui.edit
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Point
 import android.graphics.RectF
 import android.view.MotionEvent
@@ -12,10 +13,12 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.Projection
 import org.osmdroid.views.overlay.Overlay
+import kotlin.math.abs
 
 /**
  * Tekent het knooppuntennetwerk, de route en de invoegpositie op een osmdroid-kaart
- * en meldt tikken op een knooppunt via [onTap].
+ * en meldt tikken op een knooppunt via [onTap]. Verbindingen volgen de weg als het
+ * pad bekend is ([KnooppuntNetwork.path]), anders lopen ze recht.
  */
 class KnooppuntOverlay(
     private val network: KnooppuntNetwork,
@@ -32,7 +35,10 @@ class KnooppuntOverlay(
 
     private var drawn: List<Triple<Knooppunt, Float, Float>> = emptyList()
     private val tmp = Point()
-    private val tmp2 = Point()
+    private val geo = GeoPoint(0.0, 0.0)
+    private val path = Path()
+    private var lastX = 0f
+    private var lastY = 0f
 
     private fun dp(v: Float) = v * density
 
@@ -67,6 +73,35 @@ class KnooppuntOverlay(
 
     private fun Projection.px(k: Knooppunt, out: Point): Point = toPixels(GeoPoint(k.lat, k.lon), out)
 
+    /**
+     * Voegt de verbinding van [from] naar [to] toe aan [out]: over de weg als het pad
+     * bekend is, anders recht. Met [moveFirst] begint een nieuw stuk bij [from], anders
+     * loopt de lijn door vanaf het vorige punt.
+     */
+    private fun Projection.trace(from: Knooppunt, to: Knooppunt, out: Path, moveFirst: Boolean) {
+        if (moveFirst) {
+            px(from, tmp)
+            lastX = tmp.x.toFloat(); lastY = tmp.y.toFloat()
+            out.moveTo(lastX, lastY)
+        }
+        val pts = network.path(from.id, to.id)
+        if (pts != null) {
+            val minStep = dp(1.5f)
+            // Eerste en laatste punt zijn de knooppunten zelf; die komen exact uit from/to.
+            for (i in 1 until pts.size / 2 - 1) {
+                geo.setCoords(pts[2 * i], pts[2 * i + 1])
+                toPixels(geo, tmp)
+                val x = tmp.x.toFloat(); val y = tmp.y.toFloat()
+                if (abs(x - lastX) + abs(y - lastY) < minStep) continue
+                out.lineTo(x, y)
+                lastX = x; lastY = y
+            }
+        }
+        px(to, tmp)
+        lastX = tmp.x.toFloat(); lastY = tmp.y.toFloat()
+        out.lineTo(lastX, lastY)
+    }
+
     override fun draw(canvas: Canvas, mapView: MapView, shadow: Boolean) {
         if (shadow) return
         val projection = mapView.projection
@@ -80,14 +115,16 @@ class KnooppuntOverlay(
         } else emptyList()
 
         // Netwerk: dunne gestippelde lijnen tussen verbonden knooppunten.
+        // Eén Path per verbinding: lange gestreepte paden zijn traag op de GPU.
         if (showNetwork) {
             val visibleIds = visible.mapTo(HashSet()) { it.id }
             for (k in visible) {
                 for (n in network.neighboursOf(k.id)) {
                     if (n in visibleIds && n < k.id) continue // elke lijn één keer
                     val other = network[n] ?: continue
-                    projection.px(k, tmp); projection.px(other, tmp2)
-                    canvas.drawLine(tmp.x.toFloat(), tmp.y.toFloat(), tmp2.x.toFloat(), tmp2.y.toFloat(), netPaint)
+                    path.rewind()
+                    projection.trace(k, other, path, moveFirst = true)
+                    canvas.drawPath(path, netPaint)
                 }
             }
         }
@@ -95,19 +132,20 @@ class KnooppuntOverlay(
         // Route.
         val routeNodes = route.mapNotNull { network[it] }
         if (routeNodes.size > 1) {
-            for (paint in listOf(casePaint, routePaint)) {
-                for (i in 1 until routeNodes.size) {
-                    projection.px(routeNodes[i - 1], tmp); projection.px(routeNodes[i], tmp2)
-                    canvas.drawLine(tmp.x.toFloat(), tmp.y.toFloat(), tmp2.x.toFloat(), tmp2.y.toFloat(), paint)
-                }
+            path.rewind()
+            for (i in 1 until routeNodes.size) {
+                projection.trace(routeNodes[i - 1], routeNodes[i], path, moveFirst = i == 1)
             }
+            canvas.drawPath(path, casePaint)
+            canvas.drawPath(path, routePaint)
         }
         gap?.let { (a, b) ->
             val ka = network[a]; val kb = network[b]
             if (ka != null && kb != null) {
-                projection.px(ka, tmp); projection.px(kb, tmp2)
-                canvas.drawLine(tmp.x.toFloat(), tmp.y.toFloat(), tmp2.x.toFloat(), tmp2.y.toFloat(), casePaint)
-                canvas.drawLine(tmp.x.toFloat(), tmp.y.toFloat(), tmp2.x.toFloat(), tmp2.y.toFloat(), gapPaint)
+                path.rewind()
+                projection.trace(ka, kb, path, moveFirst = true)
+                canvas.drawPath(path, casePaint)
+                canvas.drawPath(path, gapPaint)
             }
         }
 

@@ -40,14 +40,27 @@ python3 tools/generate_knooppunten.py
 
 Het script haalt Nederland in vakken op, voegt de OSM-nodes die bij hetzelfde
 knooppunt horen samen en leidt de verbindingen af uit de fietsnetwerk-relaties.
-Zie het script voor het bestandsformaat.
+Per verbinding bewaart het ook het pad over de weg (kortste weg over de wegen
+van de relatie, vereenvoudigd tot op ~4 m), zodat de kaart de lijnen over de
+fietspaden tekent. Zie het script voor het bestandsformaat.
+
+Overpass is vaak overbelast. Het script probeert het daarom opnieuw, splitst een
+vak dat blijft mislukken in kleinere vakken en bewaart elk opgehaald vak in
+`build/overpass-cache`, zodat een afgebroken download bij een herstart verder
+gaat. Leeg die map voor verse data.
+
+Met `KNOOPPUNTEN_DUMP=dump.json` bewaart het script de opgehaalde OSM-data; met
+`python3 tools/generate_knooppunten.py dump.json` kun je daarna opnieuw
+genereren zonder te downloaden. `KNOOPPUNTEN_OUT=pad.csv` schrijft naar een
+ander bestand dan de asset.
 
 Data © OpenStreetMap-bijdragers, beschikbaar onder de
 [ODbL](https://www.openstreetmap.org/copyright). Achtergrondkaart: Kaartgegevens © Kadaster.
 
 ## Aandachtspunten
 
-- De lijnen van de route lopen recht van knooppunt naar knooppunt, nog niet
-  over de echte fietspaden.
+- Verbindingen volgen de fietspaden uit OSM. Is een netwerk-relatie in OSM
+  onvolledig, of zitten in de route twee knooppunten na elkaar die niet
+  rechtstreeks verbonden zijn, dan is de lijn recht.
 - De PDOK-kaart dekt alleen Nederland: buiten de grens is de achtergrond leeg
   (de knooppunten en de route worden wel getekend).
