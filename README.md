@@ -21,6 +21,9 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
     te gaan zijn.
   - De navigatie begint bij het punt van de route dat het dichtst bij je is;
     ben je nog op weg naar het begin, dan is het eerste knooppunt het volgende.
+    Ben je bij het einde (de laatste ~100 m) en heb je de route nog niet
+    gereden, dan stuurt hij je eerst naar het begin; aangekomen ben je pas
+    na het rijden van de route.
   - Meer dan ~50 m van de route: het bovenpaneel wordt oranje en wijst je terug
     naar de route, met een pijl en de afstand hemelsbreed tot het
     terugkeerpunt, en welk knooppunt daarna komt. Op de kaart loopt een

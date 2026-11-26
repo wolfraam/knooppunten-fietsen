@@ -262,34 +262,52 @@ class RouteProgress(val track: RouteTrack) {
     var rejoin: Rejoin? = null
         private set
 
+    /**
+     * Vanaf hier telt de route als 'bij het einde'. Wie de route nog niet gereden heeft en daar is
+     * (navigatie aangezet op de bestemming, het eind van een rondje, een oude positie van de vorige
+     * rit), wordt eerst naar het begin gestuurd in plaats van meteen aangekomen te zijn.
+     */
+    private val endZone = track.length - minOf(END_ZONE_M, track.length / 2)
+
     fun update(fix: Fix) {
         // Bij een onnauwkeurige positie niet te snel 'van de route af' melden.
         val threshold = max(OFF_ROUTE_M, fix.accuracy)
         val current = along
-        if (current != null) {
-            val near = track.match(fix.lat, fix.lon, current - BEHIND_M, current + AHEAD_M, current - JITTER_M)
-            if (near != null && near.offset <= threshold) {
-                accept(near, onRoute = true)
-                return
+        val near = current?.let { track.match(fix.lat, fix.lon, it - BEHIND_M, it + AHEAD_M, it - JITTER_M) }
+        if (near != null && near.offset <= threshold) {
+            accept(near, onRoute = true)
+        } else {
+            // Ver van de vorige plek (begin, na een omweg of na lang scherm-uit): het hele traject.
+            val any = track.match(fix.lat, fix.lon, preferFrom = current?.minus(JITTER_M) ?: 0.0) ?: return
+            val on = any.offset <= threshold
+            if (current == null || on) accept(any, on) else {
+                offset = any.offset
+                onRoute = false
             }
         }
-        // Ver van de vorige plek (begin, na een omweg of na lang scherm-uit): het hele traject.
-        val any = track.match(fix.lat, fix.lon, preferFrom = current?.minus(JITTER_M) ?: 0.0) ?: return
-        val on = any.offset <= threshold
-        if (current == null || on) accept(any, on) else {
-            offset = any.offset
-            onRoute = false
-        }
-        // Terug naar de route vanaf waar je eraf ging (of, nog niet op de route geweest, vanaf het dichtstbijzijnde punt).
-        rejoin = if (onRoute) null else along?.let { track.rejoin(fix.lat, fix.lon, it) }
+        rejoin = if (onRoute) null else along?.let { rejoinFrom(fix, it) }
     }
 
     private fun accept(m: TrackMatch, onRoute: Boolean) {
+        if (startAlong == null && m.along >= endZone) {
+            // Nog niet gereden en bij het einde: (nog) niet op de route, eerst naar het begin.
+            along = 0.0
+            offset = m.offset
+            this.onRoute = false
+            return
+        }
         along = m.along
         offset = m.offset
         this.onRoute = onRoute
-        if (onRoute) rejoin = null
         if (onRoute && startAlong == null) startAlong = m.along
+    }
+
+    /** Terug naar de route vanaf waar je eraf ging (of, nog niet op de route geweest, vanaf het dichtstbijzijnde punt). */
+    private fun rejoinFrom(fix: Fix, from: Double): Rejoin? {
+        val r = track.rejoin(fix.lat, fix.lon, from)
+        if (startAlong != null || r == null || r.along < endZone) return r
+        val (lat, lon) = track.pointAt(0.0)
+        return Rejoin(0.0, lat, lon, KnooppuntNetwork.distance(fix.lat, fix.lon, lat, lon))
     }
 
     companion object {
@@ -298,6 +316,8 @@ class RouteProgress(val track: RouteTrack) {
         private const val BEHIND_M = 60.0
         private const val AHEAD_M = 500.0
         private const val JITTER_M = 20.0
+        /** Zo dicht bij het einde begin je niet: eerst naar het begin (hooguit de helft van de route). */
+        private const val END_ZONE_M = 100.0
     }
 }
 

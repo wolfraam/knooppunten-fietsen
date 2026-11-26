@@ -234,6 +234,52 @@ class RouteTrackTest {
     }
 
     @Test
+    fun startingAtEndSendsYouToBeginning() {
+        // Navigatie aangezet op de bestemming (of een oude positie van de vorige rit): niet 'aangekomen'.
+        val p = RouteProgress(straight)
+        p.update(Fix(52.0, lonAt(2000.0)))
+        assertFalse(p.onRoute)
+        assertNull(p.startAlong)
+        val r = p.rejoin!!
+        assertEquals(0.0, r.along, 1e-9)
+        assertEquals(2000.0, r.distance, 10.0)
+        assertEquals(0, straight.rejoinInfo(r).next)
+        // Ook stilstaand bij het einde blijft het zo.
+        p.update(Fix(52.0, lonAt(1990.0)))
+        assertFalse(p.onRoute)
+        assertEquals(0.0, p.rejoin!!.along, 1e-9)
+        // Bij het begin aangekomen begint de rit daar, en aan het eind ben je echt aangekomen.
+        p.update(Fix(52.0, lonAt(5.0)))
+        assertTrue(p.onRoute)
+        assertEquals(5.0, p.startAlong!!, 2.0)
+        for (m in 100..2000 step 100) p.update(Fix(52.0, lonAt(m.toDouble())))
+        assertTrue(p.onRoute)
+        assertNull(straight.info(p.along!!).next)
+    }
+
+    @Test
+    fun startingOffRouteNearEndSendsYouToBeginning() {
+        // 200 m ten noorden van het einde: het dichtstbijzijnde punt is het einde, maar daar begin je niet.
+        val p = RouteProgress(straight)
+        p.update(Fix(52.0 + 200.0 / 111_195.0, lonAt(2000.0)))
+        assertFalse(p.onRoute)
+        assertEquals(0.0, p.rejoin!!.along, 1e-9)
+        // Na een stuk gereden te hebben geldt het einde wel als terugkeerpunt.
+        p.update(Fix(52.0, lonAt(1500.0)))
+        assertTrue(p.onRoute)
+        p.update(Fix(52.0 + 200.0 / 111_195.0, lonAt(2000.0)))
+        assertTrue(p.rejoin!!.along > 1900.0)
+    }
+
+    @Test
+    fun startingJustBeforeEndZoneStartsThere() {
+        val p = RouteProgress(straight)
+        p.update(Fix(52.0, lonAt(1850.0)))
+        assertTrue(p.onRoute)
+        assertEquals(1850.0, p.startAlong!!, 2.0)
+    }
+
+    @Test
     fun bearingAlongTrack() {
         assertEquals(90f, straight.bearingAt(500.0)!!, 1f)
         val north = RouteTrack.build(network, listOf(2L, 4L))!!

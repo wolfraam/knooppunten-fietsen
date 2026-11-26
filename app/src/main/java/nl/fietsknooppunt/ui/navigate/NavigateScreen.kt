@@ -222,7 +222,11 @@ private fun TopPanel(ui: NavigateUiState, status: LocationStatus, mapOrientation
                             maxLines = 1,
                         )
                         Text(
-                            if (ui.started) "terug naar de route" else "naar de route",
+                            when {
+                                ui.started -> "terug naar de route"
+                                r.along <= 0.0 -> "naar het begin van de route"
+                                else -> "naar de route"
+                            },
                             color = onGreen.copy(alpha = 0.85f),
                             style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1,
