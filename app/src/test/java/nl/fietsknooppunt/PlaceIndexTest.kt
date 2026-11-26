@@ -1,0 +1,94 @@
+package nl.fietsknooppunt
+
+import nl.fietsknooppunt.data.Place
+import nl.fietsknooppunt.data.PlaceIndex
+import nl.fietsknooppunt.data.PlaceKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlaceIndexTest {
+    private val index = PlaceIndex.parse(
+        sequenceOf(
+            "'s-Hertogenbosch\tc\tNoord-Brabant\t51.68858\t5.30285\tDen Bosch",
+            "Den Haag\tc\tZuid-Holland\t52.07983\t4.31130\t's-Gravenhage",
+            "Amerongen\tv\tUtrecht\t52.00250\t5.46040\t",
+            "Amersfoort\tc\tUtrecht\t52.15595\t5.38926\t",
+            "Den Ham\tv\tOverijssel\t52.46520\t6.49790\t",
+            "Den Ham\th\tGroningen\t53.30660\t6.48450\t",
+            "Alphen aan den Rijn\tc\tZuid-Holland\t52.12960\t4.65650\t",
+            "Mûnein\tv\tFriesland\t53.21010\t5.94170\tMuntendam",
+            "Op den Bosch\th\tLimburg\t51.20000\t5.90000\t",
+            "kapotte regel",
+            "Onbekend\tx\tUtrecht\t52.0\t5.0\t",
+        )
+    )
+
+    private fun names(query: String, lat: Double? = null, lon: Double? = null) =
+        index.search(query, lat, lon).map { "${it.name} (${it.province})" }
+
+    @Test
+    fun `kapotte regels worden overgeslagen`() {
+        assertEquals(9, index.places.size)
+    }
+
+    @Test
+    fun `begin van de naam, zonder hoofdletters`() {
+        assertEquals(listOf("Amersfoort (Utrecht)", "Amerongen (Utrecht)"), names("AMER"))
+    }
+
+    @Test
+    fun `woord midden in de naam`() {
+        assertEquals(listOf("Alphen aan den Rijn (Zuid-Holland)"), names("rijn"))
+        assertEquals(listOf("Alphen aan den Rijn (Zuid-Holland)"), names("aan den rijn"))
+    }
+
+    @Test
+    fun `apostrof en koppelteken mogen weg`() {
+        assertEquals(listOf("'s-Hertogenbosch (Noord-Brabant)"), names("s hertogenbosch"))
+        assertEquals(listOf("'s-Hertogenbosch (Noord-Brabant)"), names("hertogenbosch"))
+        assertEquals(listOf("'s-Hertogenbosch (Noord-Brabant)"), names("'s-Hert"))
+    }
+
+    @Test
+    fun `andere naam telt ook`() {
+        assertEquals(listOf("Den Haag (Zuid-Holland)"), names("gravenhage"))
+        // Andere naam die ermee begint gaat vóór een woord midden in de echte naam.
+        assertEquals(listOf("'s-Hertogenbosch (Noord-Brabant)", "Op den Bosch (Limburg)"), names("den bosch"))
+        // Maar na echte namen die ermee beginnen.
+        assertEquals(
+            listOf(
+                "Den Haag (Zuid-Holland)", "Den Ham (Overijssel)", "Den Ham (Groningen)",
+                "'s-Hertogenbosch (Noord-Brabant)", "Alphen aan den Rijn (Zuid-Holland)", "Op den Bosch (Limburg)",
+            ),
+            names("den"),
+        )
+    }
+
+    @Test
+    fun `accenten tellen niet mee`() {
+        assertEquals(listOf("Mûnein (Friesland)"), names("munein"))
+    }
+
+    @Test
+    fun `zelfde naam en soort - dichtstbijzijnde eerst`() {
+        val ham = index.places.filter { it.name == "Den Ham" }
+        val nearGroningen = index.search("den ham", 53.2, 6.5)
+        assertEquals(PlaceKind.VILLAGE, nearGroningen.first().kind) // dorp gaat vóór buurtschap
+        assertTrue(nearGroningen.containsAll(ham))
+        val twoHamlets = PlaceIndex(
+            listOf(
+                Place("Veld", PlaceKind.HAMLET, "Drenthe", 52.8, 6.6),
+                Place("Veld", PlaceKind.HAMLET, "Limburg", 51.0, 5.9),
+            )
+        )
+        assertEquals("Limburg", twoHamlets.search("veld", 51.2, 5.8).first().province)
+        assertEquals("Drenthe", twoHamlets.search("veld", 52.5, 6.5).first().province)
+    }
+
+    @Test
+    fun `lege zoekterm geeft niets`() {
+        assertTrue(index.search("  ").isEmpty())
+        assertTrue(index.search("-").isEmpty())
+    }
+}

@@ -1,0 +1,112 @@
+package nl.fietsknooppunt.data
+
+import java.text.Normalizer
+import kotlin.math.cos
+
+enum class PlaceKind(val label: String) {
+    CITY("Stad"),
+    TOWN("Plaats"),
+    VILLAGE("Dorp"),
+    HAMLET("Buurtschap"),
+}
+
+/** Een plaats uit de meegeleverde lijst (assets/plaatsen.tsv, gemaakt door tools/generate_plaatsen.py). */
+data class Place(
+    val name: String,
+    val kind: PlaceKind,
+    val province: String,
+    val lat: Double,
+    val lon: Double,
+    /** Andere namen, zoals 's-Gravenhage bij Den Haag. */
+    val altNames: List<String> = emptyList(),
+)
+
+/**
+ * Zoekt plaatsen op naam. Hoofdletters, accenten, koppeltekens en apostroffen tellen
+ * niet mee, en een zoekterm mag ook midden in de naam beginnen, zolang dat aan het
+ * begin van een woord is ("bosch" vindt 's-Hertogenbosch niet, "hertogenbosch" wel).
+ */
+class PlaceIndex(val places: List<Place>) {
+
+    private val keys: List<String> = places.map { normalize(it.name) }
+    private val altKeys: List<List<String>> = places.map { p -> p.altNames.map(::normalize) }
+
+    /**
+     * Beste treffers eerst: exacte naam, dan naam die met [query] begint, dan een woord
+     * midden in de naam; per stap gaat de echte naam vóór een andere naam ("den bosch"
+     * geeft eerst 's-Hertogenbosch, dan pas "Op den Bosch"). Daarbinnen steden vóór
+     * dorpen vóór gehuchten en plaatsen dichter bij ([nearLat], [nearLon]) eerst.
+     */
+    fun search(query: String, nearLat: Double? = null, nearLon: Double? = null, limit: Int = 50): List<Place> {
+        val q = normalize(query)
+        if (q.isEmpty()) return emptyList()
+        val hits = ArrayList<Pair<Int, Int>>() // (index, matchniveau)
+        for (i in places.indices) {
+            val name = level(keys[i], q)?.let { 2 * it }
+            val alt = altKeys[i].mapNotNull { level(it, q) }.minOrNull()?.let { 2 * it + 1 }
+            val level = listOfNotNull(name, alt).minOrNull()
+            if (level != null) hits.add(i to level)
+        }
+        val cosLat = cos(Math.toRadians(nearLat ?: 52.0))
+        fun dist2(p: Place): Double {
+            if (nearLat == null || nearLon == null) return 0.0
+            val dLat = p.lat - nearLat
+            val dLon = (p.lon - nearLon) * cosLat
+            return dLat * dLat + dLon * dLon
+        }
+        return hits
+            .sortedWith(
+                compareBy<Pair<Int, Int>>({ it.second }, { places[it.first].kind.ordinal })
+                    .thenBy { dist2(places[it.first]) }
+                    .thenBy { keys[it.first] }
+            )
+            .take(limit)
+            .map { places[it.first] }
+    }
+
+    private fun level(key: String, q: String): Int? = when {
+        key == q -> EXACT
+        key.startsWith(q) -> PREFIX
+        key.contains(" $q") -> WORD
+        else -> null
+    }
+
+    companion object {
+        private const val EXACT = 0
+        private const val PREFIX = 1
+        private const val WORD = 2
+
+        private val MARKS = Regex("\\p{Mn}+")
+        private val SEPARATORS = Regex("[\\s\\-‐‑–/.,()]+")
+        private val APOSTROPHES = Regex("['’‘`´]")
+
+        /** "'s-Hertogenbosch" → "s hertogenbosch", "Nijkerk (Gld)" → "nijkerk gld". */
+        fun normalize(s: String): String =
+            Normalizer.normalize(s, Normalizer.Form.NFD)
+                .replace(MARKS, "")
+                .replace(APOSTROPHES, "")
+                .lowercase()
+                .replace(SEPARATORS, " ")
+                .trim()
+
+        /** Leest regels in het formaat van tools/generate_plaatsen.py; kapotte regels worden overgeslagen. */
+        fun parse(lines: Sequence<String>): PlaceIndex {
+            val places = lines.mapNotNull { line ->
+                val f = line.split('\t')
+                if (f.size < 5) return@mapNotNull null
+                val kind = when (f[1]) {
+                    "c" -> PlaceKind.CITY
+                    "t" -> PlaceKind.TOWN
+                    "v" -> PlaceKind.VILLAGE
+                    "h" -> PlaceKind.HAMLET
+                    else -> return@mapNotNull null
+                }
+                val lat = f[3].toDoubleOrNull() ?: return@mapNotNull null
+                val lon = f[4].toDoubleOrNull() ?: return@mapNotNull null
+                val alts = f.getOrNull(5)?.split(';')?.filter { it.isNotBlank() }.orEmpty()
+                Place(f[0], kind, f[2], lat, lon, alts)
+            }.toList()
+            return PlaceIndex(places)
+        }
+    }
+}

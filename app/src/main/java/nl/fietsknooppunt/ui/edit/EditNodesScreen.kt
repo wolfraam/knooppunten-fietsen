@@ -52,6 +52,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -107,6 +108,8 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
         else permissionLauncher.launch(LOCATION_PERMISSIONS)
     }
 
+    val keyboard = LocalSoftwareKeyboardController.current
+
     LaunchedEffect(ui.message) {
         ui.message?.let {
             snackbar.showSnackbar(it)
@@ -114,99 +117,123 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Terug")
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Terug")
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text("Knooppunten", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                ui.routeName,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = viewModel::undo, enabled = ui.edit.canUndo) {
+                            Icon(painterResource(R.drawable.ic_undo), contentDescription = "Ongedaan maken")
+                        }
+                        TextButton(onClick = onBack) { Text("Klaar") }
+                    },
+                )
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+        ) { padding ->
+            val network = ui.network
+            if (ui.loading || network == null) {
+                Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                return@Scaffold
+            }
+            Column(Modifier.fillMaxSize().padding(padding)) {
+                // clipToBounds: de osmdroid-kaart tekent anders tegels en lijnen buiten zijn eigen vak.
+                Box(Modifier.fillMaxWidth().weight(0.55f).clipToBounds()) {
+                    KnooppuntMap(
+                        network = network,
+                        state = ui.edit,
+                        onTap = viewModel::onKnooppuntTapped,
+                        onRouteTap = viewModel::setInsertPosition,
+                        onZoomChanged = { zoom = it },
+                        onCenterChanged = viewModel::onMapCenter,
+                        focus = focus,
+                        pin = ui.pin,
+                        onPinTap = viewModel::clearPin,
+                        locate = locate,
+                        onLocateMessage = showMessage,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    MapLegend(
+                        zoomedOut = zoom < KnooppuntOverlay.MIN_ZOOM_NETWORK,
+                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                    )
+                    Column(
+                        Modifier.align(Alignment.BottomEnd).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        SmallFloatingActionButton(
+                            onClick = viewModel::openSearch,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_search), contentDescription = "Zoek plaats")
+                        }
+                        SmallFloatingActionButton(
+                            onClick = onLocate,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_my_location), contentDescription = "Naar mijn locatie")
+                        }
                     }
-                },
-                title = {
-                    Column {
-                        Text("Knooppunten", style = MaterialTheme.typography.titleLarge)
+                }
+                // Vaste, ondoorzichtige achtergrond zodat de kaart nooit door de routelijst heen schijnt.
+                Column(Modifier.fillMaxWidth().weight(0.45f).background(MaterialTheme.colorScheme.surface)) {
+                    // Titel en hint onder elkaar: naast elkaar passen ze niet bij lange routes ("34 knooppunten · 75 km").
+                    Column(
+                        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        val n = ui.edit.points.size
+                        val km = remember(network, ui.edit.points) { Math.round(network.routeLength(ui.edit.points) / 1000.0) }
+                        val title = buildString {
+                            append("Route · $n ${if (n == 1) "knooppunt" else "knooppunten"}")
+                            if (n >= 2) append(" · $km km")
+                        }
+                        Text(title, style = MaterialTheme.typography.titleSmall)
                         Text(
-                            ui.routeName,
+                            "Tik op + of op de routelijn",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                },
-                actions = {
-                    IconButton(onClick = viewModel::undo, enabled = ui.edit.canUndo) {
-                        Icon(painterResource(R.drawable.ic_undo), contentDescription = "Ongedaan maken")
-                    }
-                    TextButton(onClick = onBack) { Text("Klaar") }
-                },
-            )
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-    ) { padding ->
-        val network = ui.network
-        if (ui.loading || network == null) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-            return@Scaffold
-        }
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            // clipToBounds: de osmdroid-kaart tekent anders tegels en lijnen buiten zijn eigen vak.
-            Box(Modifier.fillMaxWidth().weight(0.55f).clipToBounds()) {
-                KnooppuntMap(
-                    network = network,
-                    state = ui.edit,
-                    onTap = viewModel::onKnooppuntTapped,
-                    onRouteTap = viewModel::setInsertPosition,
-                    onZoomChanged = { zoom = it },
-                    focus = focus,
-                    locate = locate,
-                    onLocateMessage = showMessage,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                MapLegend(
-                    zoomedOut = zoom < KnooppuntOverlay.MIN_ZOOM_NETWORK,
-                    modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
-                )
-                SmallFloatingActionButton(
-                    onClick = onLocate,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp),
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                ) {
-                    Icon(painterResource(R.drawable.ic_my_location), contentDescription = "Naar mijn locatie")
-                }
-            }
-            // Vaste, ondoorzichtige achtergrond zodat de kaart nooit door de routelijst heen schijnt.
-            Column(Modifier.fillMaxWidth().weight(0.45f).background(MaterialTheme.colorScheme.surface)) {
-                // Titel en hint onder elkaar: naast elkaar passen ze niet bij lange routes ("34 knooppunten · 75 km").
-                Column(
-                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    val n = ui.edit.points.size
-                    val km = remember(network, ui.edit.points) { Math.round(network.routeLength(ui.edit.points) / 1000.0) }
-                    val title = buildString {
-                        append("Route · $n ${if (n == 1) "knooppunt" else "knooppunten"}")
-                        if (n >= 2) append(" · $km km")
-                    }
-                    Text(title, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Tik op + of op de routelijn",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Timeline(
+                        state = ui.edit,
+                        refOf = viewModel::refOf,
+                        onPick = viewModel::setInsertPosition,
+                        onRemove = viewModel::remove,
+                        onShow = { id -> network[id]?.let { focus = FocusRequest(it) } },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
                     )
                 }
-                Timeline(
-                    state = ui.edit,
-                    refOf = viewModel::refOf,
-                    onPick = viewModel::setInsertPosition,
-                    onRemove = viewModel::remove,
-                    onShow = { id -> network[id]?.let { focus = FocusRequest(it) } },
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                )
             }
+        }
+        if (ui.search.open) {
+            PlaceSearchScreen(
+                state = ui.search,
+                onQuery = viewModel::onSearchQuery,
+                onPick = { keyboard?.hide(); viewModel.onPlacePicked(it) },
+                onDismiss = { keyboard?.hide(); viewModel.closeSearch() },
+            )
         }
     }
 }

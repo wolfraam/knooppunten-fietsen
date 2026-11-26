@@ -77,7 +77,7 @@ private fun AppNavigation() {
         composable("route/{id}/knooppunten", arguments = idArg) { entry ->
             val id = entry.arguments!!.getLong("id")
             val vm: EditNodesViewModel = viewModel(factory = viewModelFactory {
-                initializer { EditNodesViewModel(id, dao, app.knooppunten) }
+                initializer { EditNodesViewModel(id, dao, app.knooppunten, app.plaatsen) }
             })
             EditNodesScreen(vm, onBack = { nav.popBackStack() })
         }

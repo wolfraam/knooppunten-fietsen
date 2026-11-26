@@ -18,6 +18,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import nl.fietsknooppunt.data.Knooppunt
 import nl.fietsknooppunt.data.KnooppuntNetwork
+import nl.fietsknooppunt.data.Place
+import nl.fietsknooppunt.data.PlaceKind
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
@@ -30,6 +32,9 @@ import org.osmdroid.views.overlay.CopyrightOverlay
 /** Verzoek om de kaart op een knooppunt te centreren; [nonce] maakt herhaalde verzoeken uniek. */
 data class FocusRequest(val knooppunt: Knooppunt, val nonce: Long = System.nanoTime())
 
+/** Speld op een gezochte plaats; een nieuw verzoek ([nonce]) laat de kaart er ook heen gaan. */
+data class PinRequest(val place: Place, val nonce: Long = System.nanoTime())
+
 @Composable
 fun KnooppuntMap(
     network: KnooppuntNetwork,
@@ -37,7 +42,11 @@ fun KnooppuntMap(
     onTap: (Knooppunt) -> Unit,
     onRouteTap: (position: Int) -> Unit,
     onZoomChanged: (Double) -> Unit,
+    /** Midden van de kaart na elke verschuiving of zoom (voor de volgorde van zoekresultaten). */
+    onCenterChanged: (lat: Double, lon: Double) -> Unit,
     focus: FocusRequest?,
+    pin: PinRequest?,
+    onPinTap: () -> Unit,
     locate: LocateRequest?,
     onLocateMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -47,6 +56,8 @@ fun KnooppuntMap(
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnRouteTap by rememberUpdatedState(onRouteTap)
     val currentOnZoom by rememberUpdatedState(onZoomChanged)
+    val currentOnCenter by rememberUpdatedState(onCenterChanged)
+    val currentOnPinTap by rememberUpdatedState(onPinTap)
     val currentOnLocateMessage by rememberUpdatedState(onLocateMessage)
     val latestLocate by rememberUpdatedState(locate)
 
@@ -68,6 +79,10 @@ fun KnooppuntMap(
         // Onder de copyright-regel, zodat die altijd leesbaar blijft.
         KnooppuntOverlay(network, density).also { mapView.overlays.add(0, it) }
     }
+    val pinOverlay = remember {
+        // Boven de knooppunten, zodat de kop van de speld eerst een tik krijgt.
+        PlacePinOverlay(density).also { mapView.overlays.add(mapView.overlays.size - 1, it) }
+    }
     val locationOverlay = remember {
         // Boven de knooppunten, maar onder de copyright-regel.
         createMyLocationOverlay(context, mapView, density).also { mapView.overlays.add(mapView.overlays.size - 1, it) }
@@ -75,11 +90,16 @@ fun KnooppuntMap(
 
     DisposableEffect(mapView) {
         val listener = object : MapListener {
-            override fun onScroll(event: ScrollEvent?) = false
-            override fun onZoom(event: ZoomEvent?): Boolean {
-                currentOnZoom(mapView.zoomLevelDouble)
+            override fun onScroll(event: ScrollEvent?): Boolean {
+                reportCenter()
                 return false
             }
+            override fun onZoom(event: ZoomEvent?): Boolean {
+                currentOnZoom(mapView.zoomLevelDouble)
+                reportCenter()
+                return false
+            }
+            private fun reportCenter() = mapView.mapCenter.let { currentOnCenter(it.latitude, it.longitude) }
         }
         mapView.addMapListener(listener)
         currentOnZoom(mapView.zoomLevelDouble)
@@ -122,6 +142,17 @@ fun KnooppuntMap(
         val k = focus?.knooppunt ?: return@LaunchedEffect
         if (mapView.zoomLevelDouble < KnooppuntOverlay.MIN_ZOOM_NETWORK) mapView.controller.setZoom(14.0)
         mapView.controller.animateTo(GeoPoint(k.lat, k.lon))
+    }
+
+    LaunchedEffect(pin) {
+        val place = pin?.place ?: return@LaunchedEffect
+        val zoomTo = {
+            // Ver genoeg ingezoomd om de knooppunten rond de plaats te zien; steden zijn groter.
+            val zoom = if (place.kind == PlaceKind.CITY) 13.0 else 14.0
+            mapView.controller.stopAnimation(false)
+            mapView.controller.animateTo(GeoPoint(place.lat, place.lon), zoom, null)
+        }
+        if (mapView.width > 0) zoomTo() else mapView.addOnFirstLayoutListener { _, _, _, _, _ -> zoomTo() }
     }
 
     LaunchedEffect(locate) {
@@ -169,6 +200,8 @@ fun KnooppuntMap(
             val base = state.before ?: state.after
             overlay.suggestions = base?.let { network.neighboursOf(it) }.orEmpty()
             overlay.onTap = { currentOnTap(it) }
+            pinOverlay.place = pin?.place
+            pinOverlay.onTap = { currentOnPinTap() }
             overlay.onRouteTap = { position, at ->
                 currentOnRouteTap(position)
                 // Uitgezoomd zijn de knooppunten niet te zien; zoom in op de gekozen plek.

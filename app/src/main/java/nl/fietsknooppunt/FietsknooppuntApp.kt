@@ -3,6 +3,7 @@ package nl.fietsknooppunt
 import android.app.Application
 import android.content.Context
 import nl.fietsknooppunt.data.KnooppuntRepository
+import nl.fietsknooppunt.data.PlaceRepository
 import nl.fietsknooppunt.data.RouteDatabase
 import org.maplibre.android.MapLibre
 import org.osmdroid.config.Configuration
@@ -11,6 +12,7 @@ import java.io.File
 class FietsknooppuntApp : Application() {
     val database by lazy { RouteDatabase.create(this) }
     val knooppunten by lazy { KnooppuntRepository(this) }
+    val plaatsen by lazy { PlaceRepository(this) }
 
     override fun onCreate() {
         super.onCreate()

@@ -14,6 +14,9 @@ import kotlinx.coroutines.withContext
 import nl.fietsknooppunt.data.Knooppunt
 import nl.fietsknooppunt.data.KnooppuntNetwork
 import nl.fietsknooppunt.data.KnooppuntRepository
+import nl.fietsknooppunt.data.Place
+import nl.fietsknooppunt.data.PlaceIndex
+import nl.fietsknooppunt.data.PlaceRepository
 import nl.fietsknooppunt.data.RouteDao
 import nl.fietsknooppunt.data.autoMask
 import nl.fietsknooppunt.data.points
@@ -25,12 +28,24 @@ data class EditNodesUiState(
     val edit: EditState = EditState(),
     /** Eenmalige melding (snackbar); wordt gewist met [EditNodesViewModel.messageShown]. */
     val message: String? = null,
+    val search: PlaceSearchState = PlaceSearchState(),
+    /** Speld op de laatst gekozen plaats; blijft tot een nieuwe zoekopdracht, een tik erop of het sluiten van het scherm. */
+    val pin: PinRequest? = null,
+)
+
+data class PlaceSearchState(
+    val open: Boolean = false,
+    /** De plaatsenlijst wordt nog geladen. */
+    val loading: Boolean = false,
+    val query: String = "",
+    val results: List<Place> = emptyList(),
 )
 
 class EditNodesViewModel(
     private val routeId: Long,
     private val dao: RouteDao,
     private val knooppunten: KnooppuntRepository,
+    private val plaatsen: PlaceRepository,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(EditNodesUiState())
@@ -89,6 +104,43 @@ class EditNodesViewModel(
     fun undo() = apply(RouteEditor.undo(_state.value.edit))
 
     fun messageShown() = _state.update { it.copy(message = null) }
+
+    private var placeIndex: PlaceIndex? = null
+    private var centerLat: Double? = null
+    private var centerLon: Double? = null
+
+    fun onMapCenter(lat: Double, lon: Double) {
+        centerLat = lat
+        centerLon = lon
+    }
+
+    /** Opent het zoekscherm; de vorige zoekterm blijft staan, met verse volgorde voor het huidige kaartbeeld. */
+    fun openSearch() {
+        _state.update { it.copy(search = it.search.copy(open = true, loading = placeIndex == null)) }
+        if (placeIndex != null) {
+            onSearchQuery(_state.value.search.query)
+            return
+        }
+        viewModelScope.launch {
+            placeIndex = plaatsen.index()
+            _state.update { it.copy(search = it.search.copy(loading = false)) }
+            onSearchQuery(_state.value.search.query)
+        }
+    }
+
+    fun onSearchQuery(query: String) {
+        // Doorzoeken van een paar duizend namen duurt minder dan een milliseconde of wat: gewoon direct.
+        val results = placeIndex?.search(query, centerLat, centerLon).orEmpty()
+        _state.update { it.copy(search = it.search.copy(query = query, results = results)) }
+    }
+
+    fun closeSearch() = _state.update { it.copy(search = it.search.copy(open = false)) }
+
+    fun onPlacePicked(place: Place) = _state.update {
+        it.copy(search = it.search.copy(open = false), pin = PinRequest(place))
+    }
+
+    fun clearPin() = _state.update { it.copy(pin = null) }
 
     private fun apply(edit: EditState) {
         val changed = edit.route != _state.value.edit.route
