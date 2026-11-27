@@ -12,7 +12,12 @@ import nl.fietsknooppunt.data.PlaceRepository
 import nl.fietsknooppunt.data.RouteDatabase
 import nl.fietsknooppunt.navigation.NavigationSession
 import nl.fietsknooppunt.ui.routes.RouteThumbnails
+import nl.fietsknooppunt.ui.map.PdokTileClipInterceptor
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
 import org.maplibre.android.MapLibre
+import org.maplibre.android.module.http.HttpRequestUtil
+import org.maplibre.android.offline.OfflineManager
 import java.io.File
 
 class FietsknooppuntApp : Application() {
@@ -30,6 +35,22 @@ class FietsknooppuntApp : Application() {
         super.onCreate()
         // Alle kaarten: vectortegels van PDOK via MapLibre; geen API-sleutel nodig.
         MapLibre.getInstance(this)
+        // PDOK-tegels bevatten geometrie ver buiten de tegel; MapLibre laat die overlopen tot
+        // spooklijnen. Daarom knippen we elke tegel bij (zie MvtClipper).
+        HttpRequestUtil.setOkHttpClient(
+            OkHttpClient.Builder()
+                .dispatcher(Dispatcher().apply { maxRequestsPerHost = 20 })
+                .addInterceptor(PdokTileClipInterceptor())
+                .build()
+        )
+        // Eenmalig: tegels van vóór het bijknippen uit de cache gooien.
+        val kaartPrefs = getSharedPreferences("kaart", MODE_PRIVATE)
+        if (kaartPrefs.getInt("tegelcache", 0) < 1) {
+            OfflineManager.getInstance(this).clearAmbientCache(object : OfflineManager.FileSourceCallback {
+                override fun onSuccess() { kaartPrefs.edit().putInt("tegelcache", 1).apply() }
+                override fun onError(message: String) {}
+            })
+        }
         // Tegels en kaartjes van de vroegere rasterkaart (osmdroid) opruimen.
         scope.launch(Dispatchers.IO) {
             RouteThumbnails.OLD_DIRS.forEach { File(cacheDir, it).deleteRecursively() }
