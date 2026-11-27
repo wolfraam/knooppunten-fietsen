@@ -3,6 +3,7 @@ package nl.fietsknooppunt.ui.settings
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.tts.TextToSpeech
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -76,7 +77,7 @@ private val MODES = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(settings: AppSettings, onBack: () -> Unit) {
+fun SettingsScreen(settings: AppSettings, onBack: () -> Unit, onAbout: () -> Unit) {
     val mode by settings.navigationMode.collectAsStateWithLifecycle()
     val voice by settings.voice.collectAsStateWithLifecycle()
     val askOffline by settings.askOfflineMap.collectAsStateWithLifecycle()
@@ -165,6 +166,31 @@ fun SettingsScreen(settings: AppSettings, onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable(onClick = onAbout)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Over de app", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "Versie, bronnen, privacy en licenties",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        painterResource(R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

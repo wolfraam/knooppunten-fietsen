@@ -1,19 +1,29 @@
 package nl.fietsknooppunt.ui.map
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import nl.fietsknooppunt.ui.about.Sources
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMapOptions
@@ -74,15 +84,46 @@ fun rememberPdokMapView(minZoom: Double, maxZoom: Double, start: CameraPosition)
     return mapView
 }
 
-/** Bronvermelding linksonder op de kaart. */
+/** Bronvermelding linksonder op de kaart; tikken toont de bronnen met links naar hun licenties. */
 @Composable
 fun MapAttribution(modifier: Modifier = Modifier) {
+    var open by rememberSaveable { mutableStateOf(false) }
     Text(
         MAP_ATTRIBUTION,
         style = MaterialTheme.typography.labelSmall,
         color = Color(0xFF444444),
         modifier = modifier
             .background(Color.White.copy(alpha = 0.7f))
+            .clickable(onClickLabel = "Bronnen tonen") { open = true }
             .padding(horizontal = 4.dp, vertical = 1.dp),
+    )
+    if (open) MapSourcesDialog(onDismiss = { open = false })
+}
+
+@Composable
+private fun MapSourcesDialog(onDismiss: () -> Unit) {
+    val uriHandler = LocalUriHandler.current
+    fun open(url: String) { runCatching { uriHandler.openUri(url) } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Sluiten") } },
+        title = { Text("Bronnen") },
+        text = {
+            Column {
+                Text(
+                    "Knooppunten en plaatsnamen © OpenStreetMap-bijdragers, beschikbaar onder de Open Database " +
+                        "License (ODbL).",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                TextButton(onClick = { open(Sources.OSM_COPYRIGHT) }) { Text("Auteursrecht OpenStreetMap") }
+                TextButton(onClick = { open(Sources.OSM_FIX) }) { Text("Fout gezien? Verbeter de kaart") }
+                Text(
+                    "Achtergrondkaart: BRT-Achtergrondkaart © Kadaster, via PDOK, onder CC BY 4.0; kleuren aangepast.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                TextButton(onClick = { open(Sources.CC_BY) }) { Text("Licentie CC BY 4.0") }
+            }
+        },
     )
 }

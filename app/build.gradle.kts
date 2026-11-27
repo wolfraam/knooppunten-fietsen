@@ -1,7 +1,27 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.aboutlibraries)
+}
+
+/**
+ * Uploadsleutel voor de Play Store: uit `keystore.properties` in de projectmap (niet in git) of
+ * uit omgevingsvariabelen. Zonder sleutel wordt de release-build niet ondertekend.
+ */
+val releaseKeystore: Map<String, String>? = run {
+    val file = rootProject.file("keystore.properties")
+    val props = Properties().apply { if (file.exists()) file.inputStream().use { load(it) } }
+    fun value(key: String, env: String) = props.getProperty(key) ?: System.getenv(env)
+    val storeFile = value("storeFile", "FIETSKNOOPPUNT_KEYSTORE") ?: return@run null
+    mapOf(
+        "storeFile" to storeFile,
+        "storePassword" to (value("storePassword", "FIETSKNOOPPUNT_KEYSTORE_PASSWORD") ?: ""),
+        "keyAlias" to (value("keyAlias", "FIETSKNOOPPUNT_KEY_ALIAS") ?: ""),
+        "keyPassword" to (value("keyPassword", "FIETSKNOOPPUNT_KEY_PASSWORD") ?: ""),
+    )
 }
 
 android {
@@ -18,9 +38,28 @@ android {
         versionName = "0.1"
     }
 
+    androidResources {
+        // De app is alleen Nederlands: vertalingen van bibliotheken in andere talen weglaten.
+        localeFilters += listOf("nl")
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseKeystore.getValue("storeFile"))
+                storePassword = releaseKeystore.getValue("storePassword")
+                keyAlias = releaseKeystore.getValue("keyAlias")
+                keyPassword = releaseKeystore.getValue("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions {
@@ -29,6 +68,14 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+}
+
+aboutLibraries {
+    export {
+        // Ontwikkelaars en financiering tonen we niet; scheelt ruimte in de APK.
+        excludeFields.addAll("developers", "funding")
     }
 }
 
@@ -47,6 +94,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.maplibre.android)
     implementation(libs.okhttp)
+    implementation(libs.aboutlibraries.core)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)

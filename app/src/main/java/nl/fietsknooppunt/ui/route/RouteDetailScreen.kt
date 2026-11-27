@@ -80,6 +80,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import nl.fietsknooppunt.R
+import nl.fietsknooppunt.ui.map.MapAttribution
 import nl.fietsknooppunt.data.KnooppuntRepository
 import nl.fietsknooppunt.data.RouteDao
 import nl.fietsknooppunt.navigation.RouteTrack
@@ -436,7 +437,11 @@ private fun RouteMap(route: RouteDetail, onClick: () -> Unit) {
         val image by produceState<ImageBitmap?>(null, route.version, track != null, w) {
             if (track != null && w > 0) value = context.app.thumbnails.get(route.version, track, w, h, density).asImageBitmap()
         }
-        image?.let { Image(it, contentDescription = "Kaart van de route", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        image?.let {
+            Image(it, contentDescription = "Kaart van de route", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            // Bovenaan: onderaan staat de knop Bewerken.
+            MapAttribution(Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 8.dp))
+        }
         if (track == null && route.refs.size < 2) {
             Text(
                 "Nog geen route. Tik om knooppunten te kiezen.",

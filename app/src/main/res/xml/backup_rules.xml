@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Back-up tot en met Android 11: alleen routes en instellingen. De offline kaarten
+     (MapLibre-database in files/) zijn groot en kunnen opnieuw gedownload worden. -->
+<full-backup-content>
+    <include domain="database" path="." />
+    <include domain="sharedpref" path="." />
+</full-backup-content>

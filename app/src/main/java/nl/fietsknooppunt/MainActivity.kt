@@ -16,6 +16,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import nl.fietsknooppunt.ui.about.AboutScreen
+import nl.fietsknooppunt.ui.about.LicensesScreen
 import nl.fietsknooppunt.ui.edit.EditNodesScreen
 import nl.fietsknooppunt.ui.edit.EditNodesViewModel
 import nl.fietsknooppunt.ui.navigate.NavigateScreen
@@ -63,7 +65,13 @@ private fun AppNavigation() {
             )
         }
         composable("instellingen") {
-            SettingsScreen(app.settings, onBack = { nav.popBackStack() })
+            SettingsScreen(app.settings, onBack = { nav.popBackStack() }, onAbout = { nav.navigate("over") })
+        }
+        composable("over") {
+            AboutScreen(onBack = { nav.popBackStack() }, onLicenses = { nav.navigate("over/licenties") })
+        }
+        composable("over/licenties") {
+            LicensesScreen(onBack = { nav.popBackStack() })
         }
         composable("route/{id}", arguments = idArg) { entry ->
             val id = entry.arguments!!.getLong("id")

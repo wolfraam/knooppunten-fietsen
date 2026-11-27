@@ -54,12 +54,11 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
 
 - Kotlin, Jetpack Compose (Material 3), minSdk 26
 - Room voor de opslag van routes
-- Bewerkscherm: osmdroid met de PDOK BRT-Achtergrondkaart (rastertegels, variant pastel) van het Kadaster
-- Navigatiescherm: MapLibre met de vectortegels van dezelfde BRT-Achtergrondkaart, zodat straatnamen
-  rechtop blijven als de kaart meedraait. De stijl (`app/src/main/assets/pdok-pastel.json`) is de
-  PDOK-stijl "standaard" met eigen palet "Zonlicht": getinte grond, donkerder gebouwen, witte straten
-  met een donkere rand, en ook stoepen/pleinen/bospaden en sloten; opnieuw maken met
-  `python3 tools/make_pastel_style.py`
+- Alle kaarten (bewerkscherm, navigatie, routekaartjes): MapLibre met de vectortegels van de
+  BRT-Achtergrondkaart van het Kadaster (via PDOK), zodat straatnamen rechtop blijven als de kaart
+  meedraait. De stijl (`app/src/main/assets/pdok-pastel.json`) is de PDOK-stijl "standaard" met
+  eigen palet "Zonlicht": getinte grond, donkerder gebouwen, witte straten met een donkere rand, en
+  ook stoepen/pleinen/bospaden en sloten; opnieuw maken met `python3 tools/make_pastel_style.py`
 - Knooppuntdata meegeleverd in `app/src/main/assets/knooppunten.csv`
 
 ## Bouwen
@@ -69,6 +68,50 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
 ./gradlew testDebugUnitTest      # unit tests
 ./gradlew installDebug           # installeren op een aangesloten toestel
 ```
+
+## Publiceren
+
+Release-builds worden met R8 verkleind en worden ondertekend met de uploadsleutel.
+Die staat niet in git; zet hem in `keystore.properties` in de projectmap:
+
+```properties
+storeFile=/pad/naar/upload.jks
+storePassword=...
+keyAlias=upload
+keyPassword=...
+```
+
+(of via de omgevingsvariabelen `FIETSKNOOPPUNT_KEYSTORE`, `FIETSKNOOPPUNT_KEYSTORE_PASSWORD`,
+`FIETSKNOOPPUNT_KEY_ALIAS` en `FIETSKNOOPPUNT_KEY_PASSWORD`). Een nieuwe sleutel maken:
+
+```sh
+keytool -genkeypair -keystore upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
+./gradlew bundleRelease          # app/build/outputs/bundle/release/app-release.aab voor de Play Store
+```
+
+Verhoog bij elke nieuwe versie `versionCode` (en `versionName`) in `app/build.gradle.kts`.
+
+Wat de app zelf regelt:
+
+- **Over de app** (Instellingen › Over de app): versie, bronnen met hun licenties, privacy en de
+  opensourcelicenties. De lijst met bibliotheken maakt de AboutLibraries-plugin bij het bouwen
+  (heeft internet nodig voor de licentieteksten). De notice van de native kaartmotor staat in
+  `app/src/main/assets/licenties/maplibre-native-android.md` (uit `platform/android/LICENSE.md`
+  van maplibre-native); vervang die bij een nieuwe MapLibre-versie.
+- **Bronvermelding** op elke kaart; tikken toont de bronnen met links naar de licenties.
+- **Back-up**: alleen routes en instellingen; de offline kaarten niet (die zijn groot en kunnen
+  opnieuw gedownload worden).
+
+Nodig in de Play Console (niet in de code):
+
+- Privacyverklaring: [PRIVACY.md](PRIVACY.md), bijvoorbeeld als link naar dit bestand op GitHub
+  (de repository moet dan openbaar zijn) of via GitHub Pages.
+- Gegevensveiligheid: geen gegevens verzameld of gedeeld (locatie wordt alleen op het toestel
+  gebruikt).
+- Verklaring voor de voorgrondservice met type `location` (navigatie met het scherm uit), met een
+  korte video van de navigatie.
+- Inhoudsclassificatie, doelgroep, winkelvermelding met schermafbeeldingen, pictogram van
+  512×512 en een feature graphic van 1024×500.
 
 ## Navigatie testen in de emulator
 

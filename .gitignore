@@ -6,3 +6,8 @@ local.properties
 .kotlin/
 captures/
 __pycache__/
+
+# Uploadsleutel voor de Play Store (zie README)
+keystore.properties
+*.jks
+*.keystore
