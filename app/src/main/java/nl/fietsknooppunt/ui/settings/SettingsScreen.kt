@@ -5,6 +5,8 @@ import android.content.Intent
 import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import nl.fietsknooppunt.R
@@ -47,7 +51,6 @@ import nl.fietsknooppunt.data.AppSettings
 import nl.fietsknooppunt.data.NavigationMode
 import nl.fietsknooppunt.navigation.Announcement
 import nl.fietsknooppunt.navigation.Speaker
-import nl.fietsknooppunt.navigation.VoiceGuide
 import nl.fietsknooppunt.navigation.VoiceSettings
 import nl.fietsknooppunt.navigation.VoiceStatus
 
@@ -124,6 +127,9 @@ fun SettingsScreen(settings: AppSettings, onBack: () -> Unit) {
                         ANNOUNCEMENTS.forEach { option ->
                             val on = option.announcement in voice.enabled
                             SwitchRow(option.title, option.description, on) { settings.setAnnouncement(option.announcement, it) }
+                            if (option.announcement == Announcement.WARNING && on) {
+                                WarnChoice(voice.warnAtM, onToggle = settings::setWarnAt)
+                            }
                             if (option.announcement == Announcement.DISTANCE && on) {
                                 DistanceChoice(voice.distanceEveryKm, onSelect = settings::setDistanceEveryKm)
                             }
@@ -150,7 +156,7 @@ private val ANNOUNCEMENTS = listOf(
     AnnouncementOption(
         Announcement.WARNING,
         "Vooraankondiging",
-        "${VoiceGuide.WARN_M.toInt()} meter voor een knooppunt: welk knooppunt, en waar je daarna heen gaat.",
+        "Voor een knooppunt: welk knooppunt, en waar je daarna heen gaat.",
     ),
     AnnouncementOption(Announcement.OFF_ROUTE, "Van de route af", "Als je van de route raakt, en als je er weer op bent."),
     AnnouncementOption(Announcement.WRONG_WAY, "Verkeerde kant op", "Als je de route in de verkeerde richting fietst."),
@@ -174,22 +180,47 @@ private fun SwitchRow(title: String, description: String, checked: Boolean, onCh
     }
 }
 
-/** Om de hoeveel kilometer de resterende afstand gezegd wordt. */
+/** Om de hoeveel kilometer de resterende afstand gezegd wordt: één keuze. */
 @Composable
 private fun DistanceChoice(selected: Int, onSelect: (Int) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text("Elke", style = MaterialTheme.typography.bodyMedium)
+    ChoiceChips("Om de hoeveel kilometer", Modifier.selectableGroup()) {
         VoiceSettings.DISTANCE_CHOICES.forEach { km ->
             FilterChip(
                 selected = km == selected,
                 onClick = { onSelect(km) },
                 label = { Text("$km km") },
+                modifier = Modifier.semantics { role = Role.RadioButton },
             )
         }
+    }
+}
+
+/** Op hoeveel meter voor een knooppunt de vooraankondiging komt: één of meer keuzes. */
+@Composable
+private fun WarnChoice(selected: Set<Int>, onToggle: (Int, Boolean) -> Unit) {
+    ChoiceChips("Hoe ver voor het knooppunt (meerdere mogelijk)") {
+        VoiceSettings.WARN_CHOICES.forEach { m ->
+            val on = m in selected
+            FilterChip(
+                selected = on,
+                // De laatste afstand blijft aan; helemaal uit kan met de schakelaar.
+                onClick = { onToggle(m, !on) },
+                label = { Text(if (m == 1000) "1 km" else "$m m") },
+                modifier = Modifier.semantics { role = Role.Checkbox },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChoiceChips(caption: String, modifier: Modifier = Modifier, chips: @Composable () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+        Text(caption, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(
+            modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) { chips() }
     }
 }
 

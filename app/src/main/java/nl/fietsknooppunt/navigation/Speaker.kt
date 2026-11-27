@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,12 +55,23 @@ class Speaker(context: Context) {
             }
             engine.setAudioAttributes(attributes)
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) = finished()
+                override fun onStart(utteranceId: String?) {
+                    Log.i(TAG, "begint $utteranceId")
+                }
+                override fun onDone(utteranceId: String?) {
+                    Log.i(TAG, "klaar $utteranceId")
+                    finished()
+                }
                 @Deprecated("Vervangen door onError(String, Int)")
-                override fun onError(utteranceId: String?) = finished()
-                override fun onError(utteranceId: String?, errorCode: Int) = finished()
-                override fun onStop(utteranceId: String?, interrupted: Boolean) = finished()
+                override fun onError(utteranceId: String?) = onError(utteranceId, TextToSpeech.ERROR)
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    Log.w(TAG, "fout $errorCode bij $utteranceId")
+                    finished()
+                }
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    Log.i(TAG, "gestopt $utteranceId")
+                    finished()
+                }
             })
             val language = engine.setLanguage(DUTCH)
             _status.value = if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
@@ -79,11 +91,19 @@ class Speaker(context: Context) {
             synchronized(waiting) { waiting.add(text) }
             return
         }
-        if (_status.value != VoiceStatus.READY) return
+        if (_status.value != VoiceStatus.READY) {
+            Log.w(TAG, "geen stem (${_status.value}), niet gezegd: $text")
+            return
+        }
         if (speaking.getAndIncrement() == 0) audio.requestAudioFocus(focus)
         val mode = if (interrupt) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-        val result = engine.speak(text, mode, Bundle(), "zin-${ids.incrementAndGet()}")
-        if (result != TextToSpeech.SUCCESS) finished()
+        val id = "zin-${ids.incrementAndGet()}"
+        Log.i(TAG, "zegt $id: $text")
+        val result = engine.speak(text, mode, Bundle(), id)
+        if (result != TextToSpeech.SUCCESS) {
+            Log.w(TAG, "spraakmachine weigert $id")
+            finished()
+        }
     }
 
     private fun finished() {
@@ -103,5 +123,6 @@ class Speaker(context: Context) {
 
     private companion object {
         val DUTCH: Locale = Locale.forLanguageTag("nl-NL")
+        const val TAG = "Spraak"
     }
 }

@@ -4,7 +4,7 @@
   "ol:webfonts": "https://api.pdok.nl/kadaster/brt-achtergrondkaart/ogc/v1/resources/fonts/{font-family}/{fontweight}{-fontstyle}.css",
   "gokoala:title-items": "id"
  },
- "name": "BRT Achtergrondkaart pastel (afgeleid van PDOK standaard)",
+ "name": "BRT Achtergrondkaart Zonlicht (afgeleid van PDOK standaard)",
  "id": "achtergrondkaart_standaard",
  "pitch": 0,
  "glyphs": "https://api.pdok.nl/kadaster/brt-achtergrondkaart/ogc/v1/resources/fonts/{fontstack}/{range}.pbf",
@@ -13,7 +13,7 @@
    "id": "achtergrond",
    "type": "background",
    "paint": {
-    "background-color": "#F4F3EF"
+    "background-color": "#EFECE4"
    }
   },
   {
@@ -26,12 +26,13 @@
       "get",
       "vistext"
      ],
-     "land/grens (NL)",
-     "#FFFFFF",
+     [
+      "land/grens (NL)",
+      "onderlegger Nederland"
+     ],
+     "#EFECE4",
      "(zee)water",
-     "#BBD1DE",
-     "onderlegger Nederland",
-     "#FFFFFF",
+     "#8CC0E3",
      "transparent"
     ]
    },
@@ -48,19 +49,63 @@
       "get",
       "vistext"
      ],
-     "zee",
-     "#BBD1DE",
-     "meer, plas",
-     "#BBD1DE",
-     "droogvallend",
-     "#C3D4E1",
-     "waterloop",
-     "#BBD1DE",
+     [
+      "zee",
+      "meer, plas",
+      "waterloop",
+      "droogvallend",
+      "water onder brug"
+     ],
+     "#8CC0E3",
      "transparent"
     ]
    },
    "source": "brt",
    "source-layer": "waterdeelvlak"
+  },
+  {
+   "id": "waterdeellijn",
+   "type": "line",
+   "source": "brt",
+   "source-layer": "waterdeellijn",
+   "layout": {
+    "line-join": "round",
+    "line-cap": "round"
+   },
+   "paint": {
+    "line-color": "#6AA8D6",
+    "line-width": [
+     "interpolate",
+     [
+      "linear"
+     ],
+     [
+      "zoom"
+     ],
+     13,
+     [
+      "match",
+      [
+       "get",
+       "vistext"
+      ],
+      "waterloop (3-6m)",
+      1.2,
+      0.6
+     ],
+     17,
+     [
+      "match",
+      [
+       "get",
+       "vistext"
+      ],
+      "waterloop (3-6m)",
+      4,
+      2
+     ]
+    ]
+   }
   },
   {
    "id": "Bodemgebruik",
@@ -72,28 +117,38 @@
       "get",
       "vistext"
      ],
-     "steenglooing",
-     "#C4C4C4",
-     "zand",
-     "#F4F2DC",
-     "zand: dras, moeras, riet",
-     "#F4F2DC",
-     "heide",
-     "#E0CBD6",
-     "heide: dras, moeras, riet",
-     "#E0CBD6",
-     "bos",
-     "#D9E2D4",
-     "bos: dras, moeras, riet",
-     "#D9E2D4",
+     [
+      "bos",
+      "bos: dras, moeras, riet"
+     ],
+     "#BCD7AB",
+     [
+      "heide",
+      "heide: dras, moeras, riet"
+     ],
+     "#DAC0D5",
+     [
+      "zand",
+      "zand: dras, moeras, riet"
+     ],
+     "#EEDFB1",
+     [
+      "grasland: dras, moeras, riet",
+      "resterend: dras, moeras, riet"
+     ],
+     "#D3E4C1",
      "bebouwd gebied",
-     "#ECEAEE",
-     "aanlegsteiger",
-     "#CDCDCD",
-     "zee",
-     "#BBD1DE",
-     "meer, plas",
-     "#BBD1DE",
+     "#E1DACF",
+     [
+      "zee",
+      "meer, plas"
+     ],
+     "#8CC0E3",
+     [
+      "steenglooing",
+      "aanlegsteiger"
+     ],
+     "#F6F3EE",
      "transparent"
     ]
    },
@@ -104,7 +159,8 @@
    "id": "Gebouw",
    "type": "fill",
    "paint": {
-    "fill-color": "#E1E1E1"
+    "fill-color": "#C2B6A7",
+    "fill-outline-color": "#A3968A"
    },
    "source": "brt",
    "source-layer": "gebouwvlak"
@@ -121,12 +177,31 @@
       "get",
       "vistext"
      ],
-     "E-weg",
+     [
+      "E-weg"
+     ],
      5,
-     "autosnelweg",
+     [
+      "autosnelweg",
+      "autosnelweg op brug"
+     ],
      4,
-     "autosnelweg op brug",
-     4,
+     [
+      "hoofdweg",
+      "hoofdweg op brug",
+      "hoofdweg oprit/afrit",
+      "regionale weg",
+      "regionale weg op brug",
+      "regionale weg oprit/afrit"
+     ],
+     3.5,
+     [
+      "lokale weg",
+      "lokale weg op brug",
+      "straat",
+      "straat op brug"
+     ],
+     2.5,
      1
     ],
     "line-color": [
@@ -135,48 +210,48 @@
       "get",
       "vistext"
      ],
-     "E-weg",
-     "#D6B472",
-     "autosnelweg",
-     "#D6B472",
-     "autosnelweg op brug",
-     "#D6B472",
-     "hoofdweg",
-     "#DBD28D",
-     "hoofdweg op brug",
-     "#DBD28D",
-     "autosnelweg oprit/afrit",
-     "#D6B472",
-     "hoofdweg oprit/afrit",
-     "#DED9D8",
-     "regionale weg",
-     "#DED9D8",
-     "regionale weg op brug",
-     "#DED9D8",
-     "autosnelweg in tunnel",
-     "#DEDEDE",
-     "regionale weg in tunnel",
-     "#DEDEDE",
-     "lokale weg in tunnel",
-     "#DEDEDE",
-     "hoofdweg in tunnel",
-     "#DEDEDE",
-     "lokale weg",
-     "#DED9D8",
-     "lokale weg op brug",
-     "#DED9D8",
-     "regionale weg oprit/afrit",
-     "#DED9D8",
-     "straat in tunnel",
-     "#DEDEDE",
-     "straat",
-     "#ECEAEE",
-     "straat op brug",
-     "#ECEAEE",
-     "overig",
-     "#DED9D8",
+     [
+      "E-weg",
+      "autosnelweg",
+      "autosnelweg op brug",
+      "autosnelweg oprit/afrit"
+     ],
+     "#BF7F33",
+     [
+      "hoofdweg",
+      "hoofdweg op brug",
+      "hoofdweg oprit/afrit",
+      "regionale weg",
+      "regionale weg op brug",
+      "regionale weg oprit/afrit"
+     ],
+     "#BF9A3E",
+     [
+      "lokale weg",
+      "lokale weg op brug"
+     ],
+     "#978D7F",
+     [
+      "straat",
+      "straat op brug"
+     ],
+     "#A39A8D",
+     [
+      "overige weg",
+      "overig"
+     ],
+     "#BDB3A6",
      "fietspad",
-     "#DED9D8",
+     "#A3968A",
+     [
+      "autosnelweg in tunnel",
+      "regionale weg in tunnel",
+      "lokale weg in tunnel",
+      "hoofdweg in tunnel",
+      "straat in tunnel",
+      "weg in tunnel"
+     ],
+     "#E4DFD7",
      "transparent"
     ]
    }
@@ -193,12 +268,31 @@
       "get",
       "vistext"
      ],
-     "E-weg",
+     [
+      "E-weg"
+     ],
      3,
-     "autosnelweg",
+     [
+      "autosnelweg",
+      "autosnelweg op brug"
+     ],
      2,
-     "autosnelweg op brug",
+     [
+      "hoofdweg",
+      "hoofdweg op brug",
+      "hoofdweg oprit/afrit",
+      "regionale weg",
+      "regionale weg op brug",
+      "regionale weg oprit/afrit"
+     ],
      2,
+     [
+      "lokale weg",
+      "lokale weg op brug",
+      "straat",
+      "straat op brug"
+     ],
+     1.2,
      1
     ],
     "line-color": [
@@ -207,50 +301,109 @@
       "get",
       "vistext"
      ],
-     "E-weg",
-     "#ECE7C1",
-     "autosnelweg",
-     "#DBD28D",
-     "autosnelweg op brug",
-     "#DBD28D",
-     "hoofdweg",
-     "#ECE7C1",
-     "hoofdweg op brug",
-     "#ECE7C1",
-     "autosnelweg oprit/afrit",
-     "#DBD28D",
-     "hoofdweg oprit/afrit",
-     "#ECE7C1",
-     "regionale weg",
-     "#ECE7C1",
-     "regionale weg op brug",
-     "#ECE7C1",
-     "autosnelweg in tunnel",
-     "#EBEBEB",
-     "regionale weg in tunnel",
-     "#EBEBEB",
-     "lokale weg in tunnel",
-     "#EBEBEB",
-     "hoofdweg in tunnel",
-     "#EBEBEB",
-     "lokale weg",
+     [
+      "E-weg",
+      "autosnelweg",
+      "autosnelweg op brug",
+      "autosnelweg oprit/afrit"
+     ],
+     "#FFB65A",
+     [
+      "hoofdweg",
+      "hoofdweg op brug",
+      "hoofdweg oprit/afrit",
+      "regionale weg",
+      "regionale weg op brug",
+      "regionale weg oprit/afrit"
+     ],
+     "#FFDF85",
+     [
+      "lokale weg",
+      "lokale weg op brug"
+     ],
      "#FFFFFF",
-     "lokale weg op brug",
+     [
+      "straat",
+      "straat op brug"
+     ],
      "#FFFFFF",
-     "regionale weg oprit/afrit",
-     "#ECE7C1",
-     "straat in tunnel",
-     "#EBEBEB",
-     "straat",
-     "#FFFFFF",
-     "straat op brug",
-     "#FFFFFF",
-     "overig",
-     "#DED9D8",
+     [
+      "overige weg",
+      "overig"
+     ],
+     "#F6F3EE",
      "fietspad",
-     "#CDCDCD",
+     "#E9B3A8",
+     [
+      "autosnelweg in tunnel",
+      "regionale weg in tunnel",
+      "lokale weg in tunnel",
+      "hoofdweg in tunnel",
+      "straat in tunnel",
+      "weg in tunnel"
+     ],
+     "#E4DFD7",
      "transparent"
     ]
+   }
+  },
+  {
+   "id": "wegdeelvlak-rand",
+   "type": "line",
+   "source": "brt",
+   "source-layer": "wegdeelvlak",
+   "paint": {
+    "line-color": [
+     "match",
+     [
+      "get",
+      "vistext"
+     ],
+     [
+      "E-weg",
+      "autosnelweg",
+      "autosnelweg op brug",
+      "autosnelweg oprit/afrit"
+     ],
+     "#BF7F33",
+     [
+      "hoofdweg",
+      "hoofdweg op brug",
+      "hoofdweg oprit/afrit",
+      "regionale weg",
+      "regionale weg op brug",
+      "regionale weg oprit/afrit"
+     ],
+     "#BF9A3E",
+     [
+      "lokale weg",
+      "lokale weg op brug"
+     ],
+     "#978D7F",
+     [
+      "straat",
+      "straat op brug"
+     ],
+     "#A39A8D",
+     [
+      "overige weg",
+      "overig"
+     ],
+     "#BDB3A6",
+     "fietspad",
+     "#A3968A",
+     [
+      "autosnelweg in tunnel",
+      "regionale weg in tunnel",
+      "lokale weg in tunnel",
+      "hoofdweg in tunnel",
+      "straat in tunnel",
+      "weg in tunnel"
+     ],
+     "#E4DFD7",
+     "transparent"
+    ],
+    "line-width": 2.0
    }
   },
   {
@@ -263,98 +416,48 @@
       "get",
       "vistext"
      ],
-     "E-weg",
-     "#ECE7C1",
-     "autosnelweg",
-     "#DBD28D",
-     "autosnelweg op brug",
-     "#DBD28D",
-     "hoofdweg",
-     "#ECE7C1",
-     "hoofdweg op brug",
-     "#ECE7C1",
-     "autosnelweg oprit/afrit",
-     "#DBD28D",
-     "hoofdweg oprit/afrit",
-     "#ECE7C1",
-     "regionale weg",
-     "#ECE7C1",
-     "regionale weg op brug",
-     "#ECE7C1",
-     "autosnelweg in tunnel",
-     "#EBEBEB",
-     "regionale weg in tunnel",
-     "#EBEBEB",
-     "lokale weg in tunnel",
-     "#EBEBEB",
-     "hoofdweg in tunnel",
-     "#EBEBEB",
-     "lokale weg",
-     "#ECE7C1",
-     "lokale weg op brug",
-     "#FFFFFF",
-     "regionale weg oprit/afrit",
-     "#ECE7C1",
-     "straat in tunnel",
-     "#EBEBEB",
-     "straat",
-     "#FFFFFF",
-     "straat op brug",
-     "#FFFFFF",
-     "overig",
-     "#FFFFFF",
-     "fietspad",
-     "#CDCDCD",
-     "transparent"
-    ],
-    "fill-outline-color": [
-     "match",
      [
-      "get",
-      "vistext"
+      "E-weg",
+      "autosnelweg",
+      "autosnelweg op brug",
+      "autosnelweg oprit/afrit"
      ],
-     "E-weg",
-     "#D6B472",
-     "autosnelweg",
-     "#D6B472",
-     "autosnelweg op brug",
-     "#D6B472",
-     "hoofdweg",
-     "#DBD28D",
-     "hoofdweg op brug",
-     "#DBD28D",
-     "autosnelweg oprit/afrit",
-     "#D6B472",
-     "hoofdweg oprit/afrit",
-     "#DED9D8",
-     "regionale weg",
-     "#DED9D8",
-     "regionale weg op brug",
-     "#DED9D8",
-     "autosnelweg in tunnel",
-     "#DEDEDE",
-     "regionale weg in tunnel",
-     "#DEDEDE",
-     "lokale weg in tunnel",
-     "#DEDEDE",
-     "hoofdweg in tunnel",
-     "#DEDEDE",
-     "lokale weg",
-     "#DED9D8",
-     "lokale weg op brug",
-     "#DED9D8",
-     "regionale weg oprit/afrit",
-     "#DED9D8",
-     "straat in tunnel",
-     "#DEDEDE",
-     "straat",
-     "#ECEAEE",
-     "straat op brug",
-     "#ECEAEE",
-     "overig",
-     "#DED9D8",
+     "#FFB65A",
+     [
+      "hoofdweg",
+      "hoofdweg op brug",
+      "hoofdweg oprit/afrit",
+      "regionale weg",
+      "regionale weg op brug",
+      "regionale weg oprit/afrit"
+     ],
+     "#FFDF85",
+     [
+      "lokale weg",
+      "lokale weg op brug"
+     ],
+     "#FFFFFF",
+     [
+      "straat",
+      "straat op brug"
+     ],
+     "#FFFFFF",
+     [
+      "overige weg",
+      "overig"
+     ],
+     "#F6F3EE",
      "fietspad",
-     "#DED9D8",
+     "#E9B3A8",
+     [
+      "autosnelweg in tunnel",
+      "regionale weg in tunnel",
+      "lokale weg in tunnel",
+      "hoofdweg in tunnel",
+      "straat in tunnel",
+      "weg in tunnel"
+     ],
+     "#E4DFD7",
      "transparent"
     ]
    },
@@ -428,26 +531,7 @@
    "source": "brt",
    "source-layer": "spoorbaandeellijn",
    "paint": {
-    "line-color": [
-     "match",
-     [
-      "get",
-      "vistext"
-     ],
-     "treinspoor",
-     "#AEAEAE",
-     "metro / sneltram",
-     "#AEAEAE",
-     "tram",
-     "#AEAEAE",
-     "spoor in tunnel",
-     "#AEAEAE",
-     "metro / sneltram in tunnel",
-     "#AEAEAE",
-     "overig",
-     "#CAC8C8",
-     "#AEAEAE"
-    ],
+    "line-color": "#857B70",
     "line-width": [
      "match",
      [
@@ -503,7 +587,7 @@
      12,
      12
     ],
-    "line-color": "#AEAEAE",
+    "line-color": "#857B70",
     "line-width": 6
    }
   },
@@ -525,7 +609,7 @@
      0.2,
      8
     ],
-    "line-color": "#898A6D",
+    "line-color": "#857B70",
     "line-width": 8
    }
   },
@@ -723,7 +807,8 @@
      "Liberation Sans Regular"
     ],
     "symbol-placement": "line"
-   }
+   },
+   "paint": {}
   },
   {
    "id": "annotatie",

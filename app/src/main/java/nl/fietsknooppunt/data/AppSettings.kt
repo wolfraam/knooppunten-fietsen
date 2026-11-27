@@ -37,7 +37,12 @@ class AppSettings(context: Context) {
             enabled = prefs.getStringSet(KEY_VOICE_ON, null)
                 ?.mapNotNullTo(HashSet()) { name -> Announcement.entries.firstOrNull { it.name == name } }
                 ?: Announcement.entries.toSet(),
-            distanceEveryKm = prefs.getInt(KEY_DISTANCE_KM, VoiceSettings().distanceEveryKm),
+            distanceEveryKm = prefs.getInt(KEY_DISTANCE_KM, VoiceSettings().distanceEveryKm)
+                .takeIf { it in VoiceSettings.DISTANCE_CHOICES } ?: VoiceSettings().distanceEveryKm,
+            warnAtM = prefs.getStringSet(KEY_WARN_M, null)
+                ?.mapNotNullTo(HashSet()) { it.toIntOrNull()?.takeIf { m -> m in VoiceSettings.WARN_CHOICES } }
+                ?.takeIf { it.isNotEmpty() }
+                ?: VoiceSettings.DEFAULT_WARN_AT_M,
         )
     )
     /** Welke meldingen hardop gezegd worden tijdens het navigeren. */
@@ -50,10 +55,19 @@ class AppSettings(context: Context) {
 
     fun setDistanceEveryKm(km: Int) = saveVoice(_voice.value.copy(distanceEveryKm = km))
 
+    /** Zet een afstand voor de vooraankondiging aan of uit; de laatste blijft altijd aan. */
+    fun setWarnAt(meters: Int, on: Boolean) {
+        val current = _voice.value
+        val warnAt = if (on) current.warnAtM + meters else current.warnAtM - meters
+        if (warnAt.isEmpty()) return
+        saveVoice(current.copy(warnAtM = warnAt))
+    }
+
     private fun saveVoice(voice: VoiceSettings) {
         prefs.edit()
             .putStringSet(KEY_VOICE_ON, voice.enabled.mapTo(HashSet()) { it.name })
             .putInt(KEY_DISTANCE_KM, voice.distanceEveryKm)
+            .putStringSet(KEY_WARN_M, voice.warnAtM.mapTo(HashSet()) { it.toString() })
             .apply()
         _voice.value = voice
     }
@@ -62,5 +76,6 @@ class AppSettings(context: Context) {
         const val KEY_MODE = "navigatiemodus"
         const val KEY_VOICE_ON = "meldingen_aan"
         const val KEY_DISTANCE_KM = "afstand_melding_km"
+        const val KEY_WARN_M = "vooraankondiging_m"
     }
 }

@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
 enum class Announcement {
     /** Bij het begin en bij het passeren van een knooppunt: waar je nu heen moet. */
     NEXT_NODE,
-    /** Vooraf ([VoiceGuide.WARN_M] meter) het volgende knooppunt en het knooppunt daarna. */
+    /** Vooraf (op de afstanden uit [VoiceSettings.warnAtM]) het volgende knooppunt en het knooppunt daarna. */
     WARNING,
     /** Van de route af en terug op de route. */
     OFF_ROUTE,
@@ -20,17 +20,26 @@ enum class Announcement {
     ARRIVAL,
 }
 
-/** Welke meldingen hardop gezegd worden, en om de hoeveel kilometer de resterende afstand (0 = nooit). */
+/**
+ * Welke meldingen hardop gezegd worden, om de hoeveel kilometer de resterende afstand (0 = nooit),
+ * en op hoeveel meter voor een knooppunt de vooraankondiging komt (één of meer afstanden).
+ */
 data class VoiceSettings(
     val enabled: Set<Announcement> = Announcement.entries.toSet(),
     val distanceEveryKm: Int = 5,
+    val warnAtM: Set<Int> = DEFAULT_WARN_AT_M,
 ) {
     fun allows(a: Announcement): Boolean =
-        a in enabled && (a != Announcement.DISTANCE || distanceEveryKm > 0)
+        a in enabled &&
+            (a != Announcement.DISTANCE || distanceEveryKm > 0) &&
+            (a != Announcement.WARNING || warnAtM.isNotEmpty())
 
     companion object {
-        /** Keuzes voor [distanceEveryKm] in de instellingen. */
-        val DISTANCE_CHOICES = listOf(1, 2, 5, 10)
+        /** Keuzes voor [distanceEveryKm] in de instellingen: 1 t/m 10 km. */
+        val DISTANCE_CHOICES = (1..10).toList()
+        /** Keuzes voor [warnAtM] in de instellingen: elke 100 m van 100 t/m 1000 m. */
+        val WARN_CHOICES = (100..1000 step 100).toList()
+        val DEFAULT_WARN_AT_M = setOf(300, 1000)
     }
 }
 
@@ -38,7 +47,7 @@ data class VoiceSettings(
  * Bepaalt wat er hardop gezegd wordt tijdens het navigeren. Krijgt elke nieuwe toestand van de
  * navigatie en geeft de zin(nen) terug om uit te spreken, of niets. Zegt (zie [Announcement]):
  * - bij het begin waar je heen moet;
- * - vooraf ([WARN_M] meter) het volgende knooppunt en het knooppunt daarna;
+ * - vooraf (op elke afstand uit [VoiceSettings.warnAtM]) het volgende knooppunt en het knooppunt daarna;
  * - bij het passeren van een knooppunt het nieuwe doel;
  * - van de route af, terug op de route en verkeerd om;
  * - elke paar kilometer de resterende afstand;
@@ -51,8 +60,12 @@ class VoiceGuide {
     private var greeted = false
     /** Index van het knooppunt waar we heen sturen. */
     private var target: Int? = null
-    /** Het doel is al vooraf aangekondigd. */
-    private var warned = false
+    /**
+     * Kleinste afstand (m) tot het doel tot nu toe: vooraankondigingen op deze afstand of verder zijn
+     * gedaan of voorbij. Zo komt elke afstand hooguit één keer per knooppunt, niet door GPS-gewiebel
+     * opnieuw, en niet alsnog als hij pas na het passeren in de instellingen wordt aangezet.
+     */
+    private var warnedDownTo = 0.0
     private var offRoute = false
     private var wrongWay = false
     private var arrived = false
@@ -132,8 +145,10 @@ class VoiceGuide {
         }
         if (next < current) return null
 
-        if (!warned && info.distanceToNext <= WARN_M) {
-            warned = true
+        // Meerdere afstanden tegelijk gepasseerd (GPS-sprong): één melding, voor de kleinste.
+        val due = settings.warnAtM.filter { it < warnedDownTo && info.distanceToNext <= it }.minOrNull()
+        warnedDownTo = minOf(warnedDownTo, info.distanceToNext)
+        if (due != null) {
             val ref = track.knooppunten[next].ref
             val then = info.afterNext?.let { ", daarna naar ${track.knooppunten[it].ref}" } ?: ", het eindpunt"
             return Announcement.WARNING to "Over ${spokenDistance(info.distanceToNext)} knooppunt $ref$then."
@@ -142,8 +157,11 @@ class VoiceGuide {
         val nowStep = step(info.remainingDistance)
         val before = remainingStep
         remainingStep = nowStep
-        if (before != null && nowStep < before && info.remainingDistance >= 1_000.0) {
-            return Announcement.DISTANCE to "Nog ${(info.remainingDistance / 1000.0).roundToInt()} kilometer."
+        if (before != null && nowStep < before && info.remainingDistance >= MIN_REMAINING_M) {
+            // Normaal net onder een hele kilometer; na een GPS-sprong kan het minder zijn.
+            val left = if (info.remainingDistance >= 950.0) "${(info.remainingDistance / 1000.0).roundToInt()} kilometer"
+            else spokenDistance(info.remainingDistance)
+            return Announcement.DISTANCE to "Nog $left."
         }
         return null
     }
@@ -152,8 +170,8 @@ class VoiceGuide {
     private fun aimAt(track: RouteTrack, info: NavInfo, prefix: String): String {
         val next = info.next ?: return "Je bent er bijna."
         target = next
-        // Al dichtbij: de vooraankondiging zou meteen volgen en niets nieuws zeggen.
-        warned = info.distanceToNext <= WARN_M + 100.0
+        // Vooraankondigingen die meteen zouden volgen zeggen niets nieuws: die vervallen.
+        warnedDownTo = info.distanceToNext - WARN_MARGIN_M
         val ref = track.knooppunten[next].ref
         return "$prefix knooppunt $ref, ${spokenDistance(info.distanceToNext)}."
     }
@@ -162,7 +180,7 @@ class VoiceGuide {
         this.track = track
         greeted = false
         target = null
-        warned = false
+        warnedDownTo = 0.0
         offRoute = false
         wrongWay = false
         arrived = false
@@ -172,8 +190,13 @@ class VoiceGuide {
     private fun step(remaining: Double): Int = floor(remaining / stepM).toInt()
 
     companion object {
-        /** Zo ver vooraf wordt het volgende knooppunt aangekondigd. */
-        const val WARN_M = 300.0
+        /**
+         * Een vooraankondiging vervalt als het knooppunt bij het noemen van het nieuwe doel minder
+         * dan zoveel meter verder was dan haar afstand.
+         */
+        const val WARN_MARGIN_M = 100.0
+        /** Zo dicht bij het eind is de resterende afstand niet meer de moeite. */
+        const val MIN_REMAINING_M = 200.0
     }
 }
 

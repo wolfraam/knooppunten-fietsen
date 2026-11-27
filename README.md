@@ -44,7 +44,9 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
 - Bewerkscherm: osmdroid met de PDOK BRT-Achtergrondkaart (rastertegels, variant pastel) van het Kadaster
 - Navigatiescherm: MapLibre met de vectortegels van dezelfde BRT-Achtergrondkaart, zodat straatnamen
   rechtop blijven als de kaart meedraait. De stijl (`app/src/main/assets/pdok-pastel.json`) is de
-  PDOK-stijl "standaard" met zachtere kleuren; opnieuw maken met `python3 tools/make_pastel_style.py`
+  PDOK-stijl "standaard" met eigen palet "Zonlicht": getinte grond, donkerder gebouwen, witte straten
+  met een donkere rand, en ook stoepen/pleinen/bospaden en sloten; opnieuw maken met
+  `python3 tools/make_pastel_style.py`
 - Knooppuntdata meegeleverd in `app/src/main/assets/knooppunten.csv`
 
 ## Bouwen

@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """
-Maakt de kaartstijl voor de navigatiekaart: de vectorstijl "standaard" van de PDOK
-BRT-Achtergrondkaart, met zachtere kleuren zodat hij lijkt op de pastel-rasterkaart.
+Maakt de kaartstijl voor alle kaarten in de app: de vectorstijl "standaard" van de PDOK
+BRT-Achtergrondkaart met eigen kleuren, palet "Zonlicht" (hoog contrast, voor buiten).
 
-PDOK heeft geen pastel-vectorstijl; deze stijl gebruikt dezelfde vectortegels en lettertypen
-van PDOK, alleen de vlak- en lijnkleuren zijn verzacht. Labels blijven zoals ze zijn.
+Dezelfde vectortegels en lettertypen van PDOK. Eerst worden alle vlak- en lijnkleuren verzacht;
+daarna krijgen land, gebouwen, wegen, water en begroeiing de kleuren uit [PALET]:
+- land (in de tegels ook erven, tuinen, akkers en bedrijventerrein) een lichte tint, zodat witte
+  straten zich ervan onderscheiden;
+- gebouwen duidelijk donkerder, straten wit met een donkere rand;
+- stoepen, pleinen en bospaden ("overige weg") en sloten/beken (laag waterdeellijn), die in de
+  PDOK-stijl ontbreken.
+Labels blijven zoals ze zijn. Voorstellen en vergelijking: https://claude.ai/artifact/1oUXRRcBHB1fGKajkHtVj3
 
 Gebruik:  python3 tools/make_pastel_style.py
 Schrijft: app/src/main/assets/pdok-pastel.json
@@ -22,7 +28,28 @@ OUT = Path(__file__).resolve().parent.parent / "app/src/main/assets/pdok-pastel.
 # Alleen deze paint-eigenschappen worden verzacht; tekstkleuren blijven leesbaar.
 SOFTEN = {"fill-color", "fill-outline-color", "line-color", "circle-color", "background-color"}
 HEX = re.compile(r"^#([0-9a-fA-F]{6})$")
-BACKGROUND = "#F4F3EF"
+
+# Palet "Zonlicht". *_rand: de rand langs het vlak (wegen) of de omtrek (gebouwen).
+PALET = dict(
+    land="#EFECE4", bebouwd="#E1DACF", gebouw="#C2B6A7", gebouw_rand="#A3968A",
+    straat="#FFFFFF", straat_rand="#A39A8D", lokaal="#FFFFFF", lokaal_rand="#978D7F",
+    hoofd="#FFDF85", hoofd_rand="#BF9A3E", snel="#FFB65A", snel_rand="#BF7F33",
+    overig="#F6F3EE", overig_rand="#BDB3A6", fietspad="#E9B3A8", tunnel="#E4DFD7",
+    water="#8CC0E3", sloot="#6AA8D6", bos="#BCD7AB", heide="#DAC0D5", zand="#EEDFB1", gras="#D3E4C1",
+    spoor="#857B70",
+)
+# Breedte (px) van de rand langs wegvlakken.
+RAND_BREED = 2.0
+
+ROADS_MAJOR = ["E-weg", "autosnelweg", "autosnelweg op brug", "autosnelweg oprit/afrit"]
+ROADS_MAIN = ["hoofdweg", "hoofdweg op brug", "hoofdweg oprit/afrit",
+              "regionale weg", "regionale weg op brug", "regionale weg oprit/afrit"]
+ROADS_LOCAL = ["lokale weg", "lokale weg op brug"]
+STREETS = ["straat", "straat op brug"]
+TUNNELS = ["autosnelweg in tunnel", "regionale weg in tunnel", "lokale weg in tunnel", "hoofdweg in tunnel",
+           "straat in tunnel", "weg in tunnel"]
+# In de tegels heet dit "overige weg"; de PDOK-stijl zoekt op "overig" en tekende het daardoor niet.
+OTHER = ["overige weg", "overig"]
 
 
 def pastel(hex_color: str) -> str:
@@ -42,6 +69,69 @@ def soften(value):
     return value
 
 
+def match(pairs, default="transparent"):
+    """["match", vistext, [waarden], kleur, ..., default]"""
+    expr = ["match", ["get", "vistext"]]
+    for keys, value in pairs:
+        expr += [keys if len(keys) > 1 else keys[0], value]
+    return expr + [default]
+
+
+def road_colors(p, rim=False):
+    k = (lambda a: p[a + "_rand"]) if rim else (lambda a: p[a])
+    pairs = [(ROADS_MAJOR, k("snel")), (ROADS_MAIN, k("hoofd")), (ROADS_LOCAL, k("lokaal")), (STREETS, k("straat")),
+             (OTHER, k("overig"))]
+    pairs += [(["fietspad"], p["gebouw_rand"] if rim else p["fietspad"]), (TUNNELS, p["tunnel"])]
+    return match(pairs)
+
+
+def apply_palette(layers, p):
+    """Kleurt de lagen volgens palet p en voegt de randen van wegvlakken en de sloten toe."""
+    out = []
+    for layer in layers:
+        lid, paint = layer["id"], layer.setdefault("paint", {})
+        if lid == "Onderlegger Nederland":
+            paint["fill-color"] = match([(["land/grens (NL)", "onderlegger Nederland"], p["land"]), (["(zee)water"], p["water"])])
+        elif lid == "waterdeelvlak":
+            paint["fill-color"] = match([(["zee", "meer, plas", "waterloop", "droogvallend", "water onder brug"], p["water"])])
+        elif lid == "Bodemgebruik":
+            paint["fill-color"] = match([
+                (["bos", "bos: dras, moeras, riet"], p["bos"]), (["heide", "heide: dras, moeras, riet"], p["heide"]),
+                (["zand", "zand: dras, moeras, riet"], p["zand"]),
+                (["grasland: dras, moeras, riet", "resterend: dras, moeras, riet"], p["gras"]),
+                (["bebouwd gebied"], p["bebouwd"]), (["zee", "meer, plas"], p["water"]),
+                (["steenglooing", "aanlegsteiger"], p["overig"])])
+        elif lid == "Gebouw":
+            paint["fill-color"] = p["gebouw"]
+            paint["fill-outline-color"] = p["gebouw_rand"]
+        elif lid == "wegdeellijn-contour":
+            paint["line-color"] = road_colors(p, rim=True)
+            paint["line-width"] = ["match", ["get", "vistext"], ["E-weg"], 5, ["autosnelweg", "autosnelweg op brug"], 4,
+                                   ROADS_MAIN, 3.5, ROADS_LOCAL + STREETS, 2.5, 1]
+        elif lid == "wegdeellijn":
+            paint["line-color"] = road_colors(p)
+            paint["line-width"] = ["match", ["get", "vistext"], ["E-weg"], 3, ["autosnelweg", "autosnelweg op brug"], 2,
+                                   ROADS_MAIN, 2, ROADS_LOCAL + STREETS, 1.2, 1]
+        elif lid == "wegdeelvlak":
+            # Rand als lijn ónder het vlak: de vlakken bedekken de naden tussen aangrenzende stukken
+            # weg, alleen de buitenrand blijft zichtbaar.
+            out.append({"id": "wegdeelvlak-rand", "type": "line", "source": "brt", "source-layer": "wegdeelvlak",
+                        "paint": {"line-color": road_colors(p, rim=True), "line-width": RAND_BREED}})
+            paint["fill-color"] = road_colors(p)
+            paint.pop("fill-outline-color", None)
+        elif lid in ("spoorbaandeellijn", "metro", "tram"):
+            paint["line-color"] = p["spoor"]
+        out.append(layer)
+        if lid == "waterdeelvlak":
+            out.append({"id": "waterdeellijn", "type": "line", "source": "brt", "source-layer": "waterdeellijn",
+                        "layout": {"line-join": "round", "line-cap": "round"},
+                        "paint": {"line-color": p["sloot"], "line-width": [
+                            "interpolate", ["linear"], ["zoom"],
+                            13, ["match", ["get", "vistext"], "waterloop (3-6m)", 1.2, 0.6],
+                            17, ["match", ["get", "vistext"], "waterloop (3-6m)", 4, 2]]}})
+    return out
+
+
 def main() -> None:
     with urllib.request.urlopen(STYLE_URL, timeout=30) as response:
         style = json.load(response)
@@ -56,9 +146,10 @@ def main() -> None:
             paint["text-halo-color"] = "rgba(255,255,255,0.85)"
             paint["text-halo-width"] = 1.2
 
+    style["layers"] = apply_palette(style["layers"], PALET)
     # Buiten Nederland en tijdens het laden geen zwart vlak.
-    style["layers"].insert(0, {"id": "achtergrond", "type": "background", "paint": {"background-color": BACKGROUND}})
-    style["name"] = "BRT Achtergrondkaart pastel (afgeleid van PDOK standaard)"
+    style["layers"].insert(0, {"id": "achtergrond", "type": "background", "paint": {"background-color": PALET["land"]}})
+    style["name"] = "BRT Achtergrondkaart Zonlicht (afgeleid van PDOK standaard)"
     style.pop("center", None)
     style.pop("zoom", None)
 
