@@ -21,19 +21,45 @@
    "type": "fill",
    "paint": {
     "fill-color": [
-     "match",
+     "step",
      [
-      "get",
-      "vistext"
+      "zoom"
      ],
      [
-      "land/grens (NL)",
-      "onderlegger Nederland"
+      "match",
+      [
+       "get",
+       "vistext"
+      ],
+      [
+       "land/grens (NL)",
+       "Nederland"
+      ],
+      "#EFECE4",
+      [
+       "(zee)water",
+       "onderlegger Nederland"
+      ],
+      "#8CC0E3",
+      "transparent"
      ],
-     "#EFECE4",
-     "(zee)water",
-     "#8CC0E3",
-     "transparent"
+     7,
+     [
+      "match",
+      [
+       "get",
+       "vistext"
+      ],
+      [
+       "land/grens (NL)",
+       "onderlegger Nederland",
+       "Nederland"
+      ],
+      "#EFECE4",
+      "(zee)water",
+      "#8CC0E3",
+      "transparent"
+     ]
     ]
    },
    "source": "brt",

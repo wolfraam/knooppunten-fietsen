@@ -91,7 +91,13 @@ def apply_palette(layers, p):
     for layer in layers:
         lid, paint = layer["id"], layer.setdefault("paint", {})
         if lid == "Onderlegger Nederland":
-            paint["fill-color"] = match([(["land/grens (NL)", "onderlegger Nederland"], p["land"]), (["(zee)water"], p["water"])])
+            # Tot en met tegelzoom 6 hebben de tegels geen waterdeelvlak: dan is "onderlegger Nederland"
+            # het Nederlandse zeegebied (met IJsselmeer en Wadden) en "Nederland" het land erin.
+            # Vanaf zoom 7 is de onderlegger land én zee en ligt de zee als waterdeelvlak "zee" erop.
+            # Vectortegels laden op floor(zoom) (tileSize 512), dus de stap valt samen met de tegelwissel.
+            hoog = match([(["land/grens (NL)", "onderlegger Nederland", "Nederland"], p["land"]), (["(zee)water"], p["water"])])
+            laag = match([(["land/grens (NL)", "Nederland"], p["land"]), (["(zee)water", "onderlegger Nederland"], p["water"])])
+            paint["fill-color"] = ["step", ["zoom"], laag, 7, hoog]
         elif lid == "waterdeelvlak":
             paint["fill-color"] = match([(["zee", "meer, plas", "waterloop", "droogvallend", "water onder brug"], p["water"])])
         elif lid == "Bodemgebruik":
