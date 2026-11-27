@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -140,15 +142,26 @@ fun NavigateScreen(viewModel: NavigateViewModel, keepScreenOn: Boolean, onClose:
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(Unit) {
-        val missing = NAVIGATION_PERMISSIONS.filter {
-            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
-        }
-        // Alleen vragen als de locatie ontbreekt of de meldingen (eenmalig) nog niet gevraagd zijn.
-        if (missing.isNotEmpty() && (!permitted || !askedNotifications(context))) {
-            markNotificationsAsked(context)
-            permissionLauncher.launch(missing.toTypedArray())
-        }
+    // Eerst in gewone woorden uitleggen waarom, dan pas de vraag van Android. Alleen als de locatie
+    // ontbreekt of de meldingen (eenmalig) nog niet gevraagd zijn.
+    val missing = remember {
+        NAVIGATION_PERMISSIONS.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+    }
+    var explain by rememberSaveable { mutableStateOf(missing.isNotEmpty() && (!permitted || !askedNotifications(context))) }
+    if (explain) {
+        PermissionExplanation(
+            needsLocation = !permitted,
+            onContinue = {
+                explain = false
+                markNotificationsAsked(context)
+                permissionLauncher.launch(missing.toTypedArray())
+            },
+            onDismiss = {
+                explain = false
+                // Alleen de meldingen ontbraken: daar niet elke rit opnieuw om vragen.
+                if (permitted) markNotificationsAsked(context)
+            },
+        )
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -464,4 +477,30 @@ private fun LightStatusBarIcons() {
         controller.isAppearanceLightStatusBars = false
         onDispose { controller.isAppearanceLightStatusBars = before }
     }
+}
+
+/** Uitleg vóór de systeemvraag om toestemming: waarvoor locatie en meldingen nodig zijn. */
+@Composable
+private fun PermissionExplanation(needsLocation: Boolean, onContinue: () -> Unit, onDismiss: () -> Unit) {
+    val notifications = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (needsLocation) "Je locatie gebruiken" else "Meldingen tonen") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (needsLocation) {
+                    Text("Om je langs de route te leiden moet de app weten waar je bent.")
+                }
+                if (notifications) {
+                    Text(
+                        "Met een melding loopt de navigatie door als je scherm uitgaat of als je even een andere " +
+                            "app gebruikt. In de melding staat het volgende knooppunt.",
+                    )
+                }
+                Text("Android vraagt je hierna om toestemming.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = onContinue) { Text("Doorgaan") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Niet nu") } },
+    )
 }

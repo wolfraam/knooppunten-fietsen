@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.Flow
  * [autoMask] heeft per punt in [nodeIds] een `1` als het punt automatisch is ingevoegd
  * (kortste route tussen twee zelfgekozen punten) en anders een `0`. Bij routes van vóór
  * databaseversie 2 is het leeg: dan zijn alle punten zelfgekozen.
+ *
+ * [autoName] is waar zolang de gebruiker de naam niet zelf heeft gekozen: dan volgt de naam
+ * de route (plaatsen bij start en einde, zie [RouteNames]).
  */
 @Entity(tableName = "routes")
 data class Route(
@@ -30,6 +33,7 @@ data class Route(
     val nodeIds: List<Long> = emptyList(),
     val updatedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "") val autoMask: String = "",
+    @ColumnInfo(defaultValue = "0") val autoName: Boolean = false,
 )
 
 /** Eén punt van een route; [auto] als het automatisch is ingevoegd in plaats van zelf gekozen. */
@@ -62,8 +66,13 @@ interface RouteDao {
     @Insert
     suspend fun insert(route: Route): Long
 
-    @Query("UPDATE routes SET name = :name, updatedAt = :updatedAt WHERE id = :id")
+    /** Zelf gekozen naam: die verandert daarna niet meer mee met de route. */
+    @Query("UPDATE routes SET name = :name, autoName = 0, updatedAt = :updatedAt WHERE id = :id")
     suspend fun rename(id: Long, name: String, updatedAt: Long = System.currentTimeMillis())
+
+    /** Automatische naam; alleen als de gebruiker intussen niet zelf een naam heeft gekozen. */
+    @Query("UPDATE routes SET name = :name WHERE id = :id AND autoName = 1")
+    suspend fun setAutoName(id: Long, name: String)
 
     @Query("UPDATE routes SET nodeIds = :nodeIds, autoMask = :autoMask, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateNodes(id: Long, nodeIds: List<Long>, autoMask: String, updatedAt: Long = System.currentTimeMillis())
@@ -72,7 +81,7 @@ interface RouteDao {
     suspend fun delete(id: Long)
 }
 
-@Database(entities = [Route::class], version = 2, exportSchema = false)
+@Database(entities = [Route::class], version = 3, exportSchema = false)
 @TypeConverters(Converters::class)
 abstract class RouteDatabase : RoomDatabase() {
     abstract fun routeDao(): RouteDao
@@ -80,13 +89,22 @@ abstract class RouteDatabase : RoomDatabase() {
     companion object {
         fun create(context: Context): RouteDatabase =
             Room.databaseBuilder(context, RouteDatabase::class.java, "routes.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
 
         /** Versie 2: per punt bijhouden of het automatisch is ingevoegd. */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE routes ADD COLUMN autoMask TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        /** Versie 3: bijhouden of de naam automatisch is (zelf gekozen namen blijven staan). */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE routes ADD COLUMN autoName INTEGER NOT NULL DEFAULT 0")
+                // Routes die nooit een eigen naam kregen, gaan voortaan ook automatisch.
+                db.execSQL("UPDATE routes SET autoName = 1 WHERE name = 'Nieuwe route'")
             }
         }
     }

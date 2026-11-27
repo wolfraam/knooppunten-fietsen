@@ -4,18 +4,31 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
 
 ## Functies
 
-- Meerdere routes maken, openen en verwijderen.
-- De naam van een route wijzigen (apart scherm).
+- Meerdere routes maken, openen en verwijderen. Zonder routes legt de lijst in
+  drie stappen uit hoe de app werkt.
+- **Nieuwe route** opent meteen het kiezen van knooppunten; **Klaar** brengt je
+  naar het routescherm (kaartje van de route, Navigeren bovenaan). Een nieuwe
+  route die leeg blijft wordt weer weggegooid.
+- De naam volgt de route ("Hilversum – Baarn", "Rondje Hilversum") tot je hem
+  zelf wijzigt (dialoog op het routescherm).
 - De knooppunten van een route bewerken (apart scherm): een kaart met alle
-  knooppunten boven, de route als tijdlijn onder.
-  - Tik op een knooppunt op de kaart om het toe te voegen.
-  - Tik op **+** tussen twee punten in de lijst om daar in te voegen. De
-    oranje stippellijn op de kaart laat zien waar het volgende punt komt.
-  - Knooppunten die verbonden zijn met het vorige punt krijgen een groene ring.
+  knooppunten boven, de route als tijdlijn onder. De greep ertussen versleept
+  de verdeling (tikken: grote kaart); de keuze wordt onthouden.
+  - Een lege route begint op je eigen locatie, anders waar je de vorige keer
+    keek; de allereerste keer vraagt het zoekscherm "Waar wil je fietsen?".
+  - Tik je start en je bestemming: de knooppunten ertussen vult de app zelf in
+    (tussenpunten). **Vermijden** bij een tussenpunt laat de route eromheen lopen.
+  - Tik op **Hierna invoegen** om ergens tussen te voegen. De oranje
+    stippellijn op de kaart laat zien waar het volgende punt komt.
+  - De legenda (in te klappen) legt de bolletjes en ringen uit.
   - Verwijderen met de prullenbak, ongedaan maken via de knop rechtsboven.
+    Alles wordt meteen bewaard.
   - Tik op een punt in de lijst om het op de kaart te tonen.
-- Een route navigeren (knop **Navigeren** op het routescherm, of het
-  navigatie-icoon in de routelijst):
+- Een route navigeren (knop **Navigeren** op het routescherm of in de
+  routelijst). Staat de kaart van de route nog niet op de telefoon, dan vraagt
+  de app eerst of die gedownload moet worden (uit te zetten in de
+  instellingen). Voor de toestemming voor locatie en meldingen legt een
+  dialoog eerst uit waarvoor die nodig is.
   - Bovenaan het volgende knooppunt met de afstand erheen (langs de route) en
     het knooppunt daarna; onderaan het aantal knooppunten en de afstand die nog
     te gaan zijn.

@@ -51,16 +51,34 @@ fun PlaceSearchScreen(
     onQuery: (String) -> Unit,
     onPick: (Place) -> Unit,
     onDismiss: () -> Unit,
+    /** Naar de eigen locatie in plaats van een plaats zoeken. */
+    onUseLocation: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onDismiss)
     Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            SearchBar(state.query, onQuery, onDismiss, onSubmit = { state.results.firstOrNull()?.let(onPick) })
+            SearchBar(
+                state.query,
+                onQuery,
+                onDismiss,
+                onSubmit = { state.results.firstOrNull()?.let(onPick) },
+                placeholder = if (state.intro) "Waar wil je fietsen?" else "Zoek plaats",
+            )
             HorizontalDivider()
             when {
                 state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                state.query.isBlank() -> Hint("Typ de naam van een stad, dorp of buurtschap")
+                state.query.isBlank() -> Column {
+                    if (state.intro) {
+                        Text(
+                            "Zoek de plaats waar je wilt beginnen. Dan zie je de knooppunten in de buurt.",
+                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                    UseLocationRow(onUseLocation)
+                    Hint("Of typ de naam van een stad, dorp of buurtschap")
+                }
                 state.results.isEmpty() -> Hint("Geen plaats gevonden voor “${state.query.trim()}”")
                 else -> Results(state.results, onPick)
             }
@@ -69,7 +87,7 @@ fun PlaceSearchScreen(
 }
 
 @Composable
-private fun SearchBar(query: String, onQuery: (String) -> Unit, onBack: () -> Unit, onSubmit: () -> Unit) {
+private fun SearchBar(query: String, onQuery: (String) -> Unit, onBack: () -> Unit, onSubmit: () -> Unit, placeholder: String) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
@@ -84,7 +102,7 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onBack: () -> Un
             value = query,
             onValueChange = onQuery,
             modifier = Modifier.weight(1f).focusRequester(focus),
-            placeholder = { Text("Zoek plaats") },
+            placeholder = { Text(placeholder) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
@@ -102,6 +120,24 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onBack: () -> Un
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun UseLocationRow(onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp).clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_my_location), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Column(Modifier.padding(start = 16.dp)) {
+            Text("Mijn locatie", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Begin bij waar je nu bent",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

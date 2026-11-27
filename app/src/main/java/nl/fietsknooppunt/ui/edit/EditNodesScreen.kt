@@ -1,11 +1,17 @@
 package nl.fietsknooppunt.ui.edit
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -60,7 +67,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,6 +79,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import nl.fietsknooppunt.R
+import nl.fietsknooppunt.app
+import nl.fietsknooppunt.data.AppSettings
 import nl.fietsknooppunt.ui.map.MapCompass
 import nl.fietsknooppunt.ui.theme.Orange
 import nl.fietsknooppunt.ui.theme.OrangeContainer
@@ -108,8 +120,10 @@ private data class Lines(val top: Boolean, val bottom: Boolean)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
+fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: (discarded: Boolean) -> Unit) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
+    val leave = { viewModel.leave(onBack) }
+    BackHandler(enabled = !ui.search.open, onBack = leave)
     val snackbar = remember { SnackbarHostState() }
     var zoom by remember { mutableDoubleStateOf(7.0) }
     var focus by remember { mutableStateOf<FocusRequest?>(null) }
@@ -142,15 +156,16 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
             topBar = {
                 TopAppBar(
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
+                        IconButton(onClick = leave) {
                             Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Terug")
                         }
                     },
                     title = {
                         Column {
                             Text("Knooppunten", style = MaterialTheme.typography.titleLarge)
+                            // Na een wijziging: laten zien dat alles al bewaard is (er is geen opslaan-knop).
                             Text(
-                                ui.routeName,
+                                if (ui.saved) "Opgeslagen · ${ui.routeName}" else ui.routeName,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -162,7 +177,11 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                         IconButton(onClick = viewModel::undo, enabled = ui.edit.canUndo) {
                             Icon(painterResource(R.drawable.ic_undo), contentDescription = "Ongedaan maken")
                         }
-                        TextButton(onClick = onBack) { Text("Klaar") }
+                        TextButton(onClick = leave) {
+                            Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Klaar")
+                        }
                     },
                 )
             },
@@ -175,14 +194,29 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                 }
                 return@Scaffold
             }
-            Column(Modifier.fillMaxSize().padding(padding)) {
-                Box(Modifier.fillMaxWidth().weight(0.55f).clipToBounds()) {
+            // Lege route: meteen naar de eigen locatie; weet de app nergens van, dan eerst vragen waar.
+            var startHandled by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                if (startHandled) return@LaunchedEffect
+                startHandled = true
+                if (ui.edit.points.isNotEmpty()) return@LaunchedEffect
+                when {
+                    hasLocationPermission(context) -> locate = LocateRequest()
+                    viewModel.lastArea == null -> viewModel.openSearch(intro = true)
+                }
+            }
+            val settings = context.app.settings
+            var mapFraction by rememberSaveable { mutableFloatStateOf(settings.editMapFraction) }
+            var splitHeight by remember { mutableIntStateOf(0) }
+            Column(Modifier.fillMaxSize().padding(padding).onSizeChanged { splitHeight = it.height }) {
+                Box(Modifier.fillMaxWidth().weight(mapFraction).clipToBounds()) {
                     KnooppuntMap(
                         network = network,
                         state = ui.edit,
                         onTap = viewModel::onKnooppuntTapped,
                         onZoomChanged = { zoom = it },
                         onCenterChanged = viewModel::onMapCenter,
+                        lastArea = viewModel.lastArea,
                         focus = focus,
                         pin = ui.pin,
                         onPinTap = viewModel::clearPin,
@@ -212,7 +246,11 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                                 )
                             }
                         }
-                        MapLegend(zoomedOut = zoom < EditMapLayers.MIN_ZOOM_NETWORK)
+                        MapLegend(
+                            zoomedOut = zoom < EditMapLayers.MIN_ZOOM_NETWORK,
+                            expanded = settings.legendExpanded.collectAsStateWithLifecycle().value,
+                            onExpandedChange = settings::setLegendExpanded,
+                        )
                     }
                     Column(
                         Modifier.align(Alignment.BottomEnd).padding(12.dp),
@@ -235,10 +273,18 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                     }
                 }
                 // Vaste, ondoorzichtige achtergrond zodat de kaart nooit door de routelijst heen schijnt.
-                Column(Modifier.fillMaxWidth().weight(0.45f).background(MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.fillMaxWidth().weight(1f - mapFraction).background(MaterialTheme.colorScheme.surface)) {
+                    SplitHandle(
+                        mapFraction = mapFraction,
+                        onDrag = { dy ->
+                            if (splitHeight > 0) mapFraction = (mapFraction + dy / splitHeight).coerceIn(MIN_MAP_FRACTION, MAX_MAP_FRACTION)
+                        },
+                        onSet = { mapFraction = it; settings.editMapFraction = it },
+                        onDragStopped = { settings.editMapFraction = mapFraction },
+                    )
                     // Titel en hint onder elkaar: naast elkaar passen ze niet bij lange routes ("34 knooppunten · 75 km").
                     Column(
-                        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
+                        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 0.dp, bottom = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         val n = ui.edit.points.size
@@ -251,8 +297,9 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                         val manual = ui.edit.route.count { !it.auto }
                         val hint = when {
                             ui.edit.inserting -> "Tik een knooppunt op de kaart; het komt op de oranje plek."
-                            n == 0 -> "Tik een knooppunt op de kaart om te beginnen."
-                            manual < 2 -> "Nieuwe knooppunten komen achteraan."
+                            n == 0 -> "Tik op de kaart het knooppunt waar je begint."
+                            manual < 2 -> "Tik nu je bestemming, of een knooppunt waar je langs wilt. " +
+                                "De knooppunten ertussen vult de app zelf in."
                             else -> "Nieuwe knooppunten komen achteraan. Ergens tussen? Tik op Hierna invoegen."
                         }
                         Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -276,6 +323,7 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                 onQuery = viewModel::onSearchQuery,
                 onPick = { keyboard?.hide(); viewModel.onPlacePicked(it) },
                 onDismiss = { keyboard?.hide(); viewModel.closeSearch() },
+                onUseLocation = { keyboard?.hide(); viewModel.closeSearch(); onLocate() },
             )
         }
     }
@@ -301,37 +349,16 @@ private fun InstructionBanner(edit: EditState, place: String, onCancel: () -> Un
                 }
                 TextButton(onClick = onCancel) { Text("Annuleren", color = Color.White) }
             } else {
-                Text(
-                    if (edit.points.isEmpty()) "Tik een knooppunt om te beginnen" else "Tik een knooppunt · komt achteraan",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = OnOrangeContainer,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MapLegend(zoomedOut: Boolean, modifier: Modifier = Modifier) {
-    Surface(modifier = modifier, shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.94f), shadowElevation = 2.dp) {
-        if (zoomedOut) {
-            Text(
-                "Zoom in om knooppunten te zien",
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFF17211B),
-            )
-        } else {
-            Row(
-                Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LegendItem("In route") { Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.primary, CircleShape)) }
-                LegendItem("Tussenpunt") {
-                    Box(
-                        Modifier.size(12.dp).background(EditMapLayers.AUTO_FILL_COLOR, CircleShape)
-                            .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (edit.points.isEmpty()) "Tik je startknooppunt" else "Tik waar je heen wilt",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = OnOrangeContainer,
+                    )
+                    Text(
+                        if (edit.points.isEmpty()) "Zoek een plaats met het vergrootglas, of zoom in" else "De knooppunten ertussen vult de app zelf in",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF56635B),
                     )
                 }
             }
@@ -339,11 +366,118 @@ private fun MapLegend(zoomedOut: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Legenda van de kaart. Uitgeklapt bij het eerste gebruik; ingeklapt blijft er een knopje over
+ * (de keuze wordt onthouden). Uitgezoomd staat er altijd bij dat je moet inzoomen.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LegendItem(label: String, dot: @Composable () -> Unit) {
+private fun MapLegend(zoomedOut: Boolean, expanded: Boolean, onExpandedChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val ink = Color(0xFF17211B)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (zoomedOut) {
+            Surface(shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.94f), shadowElevation = 2.dp) {
+                Text(
+                    "Zoom in om knooppunten te zien",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ink,
+                )
+            }
+        }
+        if (!expanded) {
+            Surface(
+                onClick = { onExpandedChange(true) },
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.94f),
+                shadowElevation = 2.dp,
+                modifier = Modifier.semantics { contentDescription = "Legenda tonen" },
+            ) {
+                Row(Modifier.padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_help), contentDescription = null, tint = ink, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Legenda", style = MaterialTheme.typography.labelMedium, color = ink)
+                }
+            }
+            return@Column
+        }
+        Surface(shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.96f), shadowElevation = 2.dp) {
+            Row(verticalAlignment = Alignment.Top) {
+                FlowRow(
+                    Modifier.weight(1f).padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val green = MaterialTheme.colorScheme.primary
+                    LegendItem("Knooppunt", ink) { LegendDot(fill = Color.White, border = EditMapLayers.NODE_BORDER_COLOR) }
+                    LegendItem("In je route", ink) { LegendDot(fill = green, border = green) }
+                    LegendItem("Tussenpunt", ink) { LegendDot(fill = EditMapLayers.AUTO_FILL_COLOR, border = green) }
+                    LegendItem("Volgorde", ink) {
+                        Box(
+                            Modifier.height(14.dp).background(EditMapLayers.BADGE_COLOR, RoundedCornerShape(7.dp)).padding(horizontal = 5.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Text("1", color = Color.White, fontSize = 9.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold) }
+                    }
+                    LegendItem("Hier sluit je aan", ink) { LegendDot(fill = Color.White, border = Orange, ring = EditMapLayers.ANCHOR_RING_COLOR) }
+                    LegendItem("Direct verbonden", ink) { LegendDot(fill = Color.White, border = green, ring = EditMapLayers.SUGGESTION_RING_COLOR) }
+                }
+                IconButton(onClick = { onExpandedChange(false) }, modifier = Modifier.size(36.dp)) {
+                    Icon(painterResource(R.drawable.ic_close), contentDescription = "Legenda inklappen", tint = ink, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Een knooppunt zoals op de kaart, in het klein; [ring] is de lichte rand eromheen. */
+@Composable
+private fun LegendDot(fill: Color, border: Color, ring: Color? = null) {
+    Box(
+        Modifier.size(18.dp).then(if (ring != null) Modifier.background(ring, CircleShape) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(12.dp).background(fill, CircleShape).border(1.5.dp, border, CircleShape))
+    }
+}
+
+@Composable
+private fun LegendItem(label: String, ink: Color, dot: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         dot()
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Color(0xFF17211B))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = ink)
+    }
+}
+
+private const val MIN_MAP_FRACTION = 0.3f
+private const val MAX_MAP_FRACTION = 0.8f
+private const val LARGE_MAP_FRACTION = 0.75f
+
+/**
+ * Greep tussen kaart en lijst: slepen maakt de kaart groter of kleiner, tikken wisselt tussen een
+ * grote kaart en de gewone verdeling. De verdeling wordt onthouden.
+ */
+@Composable
+private fun SplitHandle(mapFraction: Float, onDrag: (Float) -> Unit, onSet: (Float) -> Unit, onDragStopped: () -> Unit) {
+    val large = mapFraction >= LARGE_MAP_FRACTION - 0.01f
+    val toggle = { onSet(if (large) AppSettings.DEFAULT_MAP_FRACTION else LARGE_MAP_FRACTION) }
+    Box(
+        Modifier.fillMaxWidth().height(22.dp)
+            .draggable(
+                rememberDraggableState(onDrag),
+                Orientation.Vertical,
+                onDragStopped = { onDragStopped() },
+            )
+            .clickable(onClickLabel = if (large) "Lijst groter" else "Kaart groter", onClick = toggle)
+            .semantics {
+                contentDescription = "Verdeling kaart en lijst"
+                customActions = listOf(
+                    CustomAccessibilityAction("Kaart groter") { onSet((mapFraction + 0.15f).coerceAtMost(MAX_MAP_FRACTION)); true },
+                    CustomAccessibilityAction("Lijst groter") { onSet((mapFraction - 0.15f).coerceAtLeast(MIN_MAP_FRACTION)); true },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(width = 36.dp, height = 4.dp).background(MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(2.dp)))
     }
 }
 
@@ -371,8 +505,8 @@ private fun buildRows(state: EditState, refOf: (Long) -> String): List<TimelineR
     } else {
         TimelineRow.Slot(
             inserting = false,
-            title = if (n == 0) "Eerste knooppunt" else "Volgende knooppunt komt hier",
-            sub = "Tik een knooppunt op de kaart",
+            title = if (n == 0) "Startknooppunt" else "Volgende bestemming",
+            sub = if (n == 0) "Tik een knooppunt op de kaart" else "Tik een knooppunt op de kaart; wat ertussen ligt komt er vanzelf bij",
         )
     }
 
@@ -530,16 +664,37 @@ private fun PointRow(row: TimelineRow.Point, lines: Lines, onInsertAfter: () -> 
                 }
             }
         }
-        IconButton(onClick = onRemove) {
-            Icon(
-                painterResource(R.drawable.ic_delete),
-                contentDescription = if (row.auto) {
-                    "Vermijd knooppunt ${row.ref}, stap ${row.index + 1}"
-                } else {
-                    "Verwijder knooppunt ${row.ref}, stap ${row.index + 1}"
-                },
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (row.auto) {
+            // Een tussenpunt verwijderen betekent: eromheen fietsen. Daarom een ander knopje dan de prullenbak.
+            Surface(
+                onClick = onRemove,
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.padding(end = 6.dp).height(36.dp)
+                    .semantics { contentDescription = "Vermijd knooppunt ${row.ref}: route loopt eromheen" },
+            ) {
+                Row(
+                    Modifier.padding(start = 8.dp, end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_avoid),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text("Vermijden", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+            }
+        } else {
+            IconButton(onClick = onRemove) {
+                Icon(
+                    painterResource(R.drawable.ic_delete),
+                    contentDescription = "Verwijder knooppunt ${row.ref}, stap ${row.index + 1}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

@@ -17,6 +17,9 @@ enum class NavigationMode(val keepScreenOn: Boolean, val voice: Boolean) {
     VOICE_ONLY(keepScreenOn = false, voice = true),
 }
 
+/** Laatst bekeken stuk van de bewerkkaart. */
+data class MapArea(val lat: Double, val lon: Double, val zoom: Double)
+
 /** Instellingen van de app, bewaard in SharedPreferences. */
 class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("instellingen", Context.MODE_PRIVATE)
@@ -72,10 +75,60 @@ class AppSettings(context: Context) {
         _voice.value = voice
     }
 
-    private companion object {
-        const val KEY_MODE = "navigatiemodus"
-        const val KEY_VOICE_ON = "meldingen_aan"
-        const val KEY_DISTANCE_KM = "afstand_melding_km"
-        const val KEY_WARN_M = "vooraankondiging_m"
+    /** Waar de bewerkkaart het laatst was; null als hij nog nooit gebruikt is. */
+    var lastEditArea: MapArea?
+        get() {
+            if (!prefs.contains(KEY_AREA_LAT)) return null
+            return MapArea(
+                prefs.getFloat(KEY_AREA_LAT, 0f).toDouble(),
+                prefs.getFloat(KEY_AREA_LON, 0f).toDouble(),
+                prefs.getFloat(KEY_AREA_ZOOM, 0f).toDouble(),
+            )
+        }
+        set(value) {
+            if (value == null) return
+            prefs.edit()
+                .putFloat(KEY_AREA_LAT, value.lat.toFloat())
+                .putFloat(KEY_AREA_LON, value.lon.toFloat())
+                .putFloat(KEY_AREA_ZOOM, value.zoom.toFloat())
+                .apply()
+        }
+
+    private val _legendExpanded = MutableStateFlow(prefs.getBoolean(KEY_LEGEND, true))
+    /** Legenda op de bewerkkaart uitgeklapt; eerst wel, tot de gebruiker hem inklapt. */
+    val legendExpanded: StateFlow<Boolean> = _legendExpanded.asStateFlow()
+
+    fun setLegendExpanded(expanded: Boolean) {
+        prefs.edit().putBoolean(KEY_LEGEND, expanded).apply()
+        _legendExpanded.value = expanded
+    }
+
+    /** Deel van de hoogte dat de kaart krijgt op het bewerkscherm (de rest is de lijst). */
+    var editMapFraction: Float
+        get() = prefs.getFloat(KEY_MAP_FRACTION, DEFAULT_MAP_FRACTION)
+        set(value) = prefs.edit().putFloat(KEY_MAP_FRACTION, value).apply()
+
+    private val _askOfflineMap = MutableStateFlow(prefs.getBoolean(KEY_ASK_OFFLINE, true))
+    /** Voor het navigeren vragen of de kaart gedownload moet worden als die er nog niet is. */
+    val askOfflineMap: StateFlow<Boolean> = _askOfflineMap.asStateFlow()
+
+    fun setAskOfflineMap(ask: Boolean) {
+        prefs.edit().putBoolean(KEY_ASK_OFFLINE, ask).apply()
+        _askOfflineMap.value = ask
+    }
+
+    companion object {
+        const val DEFAULT_MAP_FRACTION = 0.55f
+
+        private const val KEY_AREA_LAT = "bewerkkaart_lat"
+        private const val KEY_AREA_LON = "bewerkkaart_lon"
+        private const val KEY_AREA_ZOOM = "bewerkkaart_zoom"
+        private const val KEY_LEGEND = "legenda_open"
+        private const val KEY_MAP_FRACTION = "bewerkkaart_hoogte"
+        private const val KEY_ASK_OFFLINE = "vraag_offline_kaart"
+        private const val KEY_MODE = "navigatiemodus"
+        private const val KEY_VOICE_ON = "meldingen_aan"
+        private const val KEY_DISTANCE_KM = "afstand_melding_km"
+        private const val KEY_WARN_M = "vooraankondiging_m"
     }
 }

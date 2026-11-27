@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,11 +27,12 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -52,7 +56,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -74,6 +77,7 @@ import nl.fietsknooppunt.data.KnooppuntNetwork
 import nl.fietsknooppunt.data.KnooppuntRepository
 import nl.fietsknooppunt.data.Route
 import nl.fietsknooppunt.data.RouteDao
+import nl.fietsknooppunt.data.RouteNames
 import nl.fietsknooppunt.navigation.RouteTrack
 import nl.fietsknooppunt.navigation.formatDistance
 import nl.fietsknooppunt.offline.OfflineMap
@@ -115,7 +119,7 @@ class RouteListViewModel(
 
     fun create(onCreated: (Long) -> Unit) {
         viewModelScope.launch {
-            val id = dao.insert(Route(name = "Nieuwe route"))
+            val id = dao.insert(Route(name = RouteNames.NEW, autoName = true))
             onCreated(id)
         }
     }
@@ -136,6 +140,8 @@ class RouteListViewModel(
 fun RouteListScreen(
     viewModel: RouteListViewModel,
     onOpen: (Long) -> Unit,
+    /** Nieuwe route aangemaakt: meteen knooppunten kiezen. */
+    onCreated: (Long) -> Unit,
     onNavigate: (Long) -> Unit,
     onSettings: () -> Unit,
 ) {
@@ -143,6 +149,7 @@ fun RouteListScreen(
     val offline by viewModel.offline.collectAsStateWithLifecycle()
     val gpx = rememberGpxExport()
     val download = rememberOfflineMapDownload()
+    val navigate = rememberNavigateStarter(onNavigate)
     var confirmDelete by remember { mutableStateOf<RouteSummary?>(null) }
 
     Scaffold(
@@ -157,23 +164,20 @@ fun RouteListScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { viewModel.create(onOpen) },
-                icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
-                text = { Text("Nieuwe route") },
-            )
+            // Bij een lege lijst staat de knop in de uitleg zelf.
+            if (!routes.isNullOrEmpty()) {
+                ExtendedFloatingActionButton(
+                    onClick = { viewModel.create(onCreated) },
+                    icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
+                    text = { Text("Nieuwe route") },
+                )
+            }
         },
     ) { padding ->
         val list = routes
         when {
             list == null -> Unit
-            list.isEmpty() -> Box(Modifier.fillMaxSize().padding(padding).padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    "Nog geen routes.\nMaak je eerste fietsroute met de knop hieronder.",
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            list.isEmpty() -> Welcome(onCreate = { viewModel.create(onCreated) }, modifier = Modifier.padding(padding))
             else -> LazyColumn(
                 Modifier.fillMaxSize().padding(padding),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
@@ -184,7 +188,7 @@ fun RouteListScreen(
                         route,
                         offline = offline[route.id],
                         onClick = { onOpen(route.id) },
-                        onNavigate = { onNavigate(route.id) },
+                        onNavigate = { navigate.start(route.id, offlineState(offline[route.id], route.nodesKey)) },
                         onSaveGpx = { gpx.save(route.id) },
                         onShareGpx = { gpx.share(route.id) },
                         onDownloadMap = { download.start(route.id) },
@@ -279,14 +283,21 @@ private fun RouteCard(
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
                     NodeChain(route.refs, Modifier.weight(1f).padding(bottom = 6.dp))
                     if (route.count >= 2) {
-                        FilledTonalIconButton(
+                        FilledTonalButton(
                             onClick = onNavigate,
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            contentPadding = PaddingValues(start = 10.dp, end = 14.dp),
+                            modifier = Modifier.height(36.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             ),
                         ) {
-                            Icon(painterResource(R.drawable.ic_navigation), contentDescription = "Navigeer ${route.name}")
+                            Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text(
+                                "Navigeren",
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(start = 6.dp),
+                            )
                         }
                     }
                 }
@@ -438,6 +449,62 @@ private fun NodeChain(refs: List<String>, modifier: Modifier = Modifier) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+        }
+    }
+}
+
+/**
+ * Uitleg bij een lege routelijst: in drie stappen hoe de app werkt, met de knop om te beginnen.
+ * De stappen staan in bolletjes zoals de knooppunten zelf.
+ */
+@Composable
+private fun Welcome(onCreate: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Fietsen van knooppunt naar knooppunt", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "Stel een route samen uit de genummerde knooppunten op de fietsbordjes, en laat je erlangs leiden.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        WelcomeStep(
+            "1",
+            "Kies je start en je bestemming",
+            "Tik ze aan op de kaart. De knooppunten ertussen vult de app zelf in.",
+        )
+        WelcomeStep(
+            "2",
+            "Start de navigatie",
+            "Je ziet steeds naar welk knooppunt je fietst en hoe ver het nog is. Als je wilt, zegt een stem het hardop.",
+        )
+        WelcomeStep(
+            "3",
+            "Volg de bordjes",
+            "Onderweg wijzen de groene bordjes de weg naar het volgende nummer. Raak je van de route, dan zie je hoe je terugkomt.",
+        )
+        Button(onClick = onCreate, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Icon(painterResource(R.drawable.ic_add), contentDescription = null, modifier = Modifier.size(20.dp))
+            Text("Maak je eerste route", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 8.dp))
+        }
+    }
+}
+
+@Composable
+private fun WelcomeStep(number: String, title: String, text: String) {
+    Row(verticalAlignment = Alignment.Top) {
+        Box(
+            Modifier.size(36.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(number, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+        Column(Modifier.padding(start = 14.dp).widthIn(max = 480.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

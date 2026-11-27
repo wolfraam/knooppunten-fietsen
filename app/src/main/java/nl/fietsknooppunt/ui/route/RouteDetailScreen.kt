@@ -1,6 +1,31 @@
 package nl.fietsknooppunt.ui.route
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import nl.fietsknooppunt.app
+import nl.fietsknooppunt.ui.routes.rememberNavigateStarter
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,6 +100,11 @@ import nl.fietsknooppunt.ui.routes.rememberOfflineMapDownload
 data class RouteDetail(
     val id: Long,
     val name: String,
+    /** De naam volgt de route (de gebruiker heeft hem niet zelf gekozen). */
+    val autoName: Boolean,
+    /** Verandert als de route verandert; voor het kaartje. */
+    val version: String,
+    val track: RouteTrack?,
     val refs: List<String>,
     val length: Double?,
     val mapBytes: Long?,
@@ -95,6 +125,9 @@ class RouteDetailViewModel(
                 RouteDetail(
                     id = r.id,
                     name = r.name,
+                    autoName = r.autoName,
+                    version = "${r.id}-${r.updatedAt}",
+                    track = track,
                     refs = r.nodeIds.map { network?.get(it)?.ref ?: "…" },
                     length = track?.length,
                     mapBytes = track?.let { offlineMaps.estimate(it) },
@@ -108,6 +141,10 @@ class RouteDetailViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), offlineMaps.maps.value[routeId])
 
     fun deleteOfflineMap() = offlineMaps.delete(routeId)
+
+    fun rename(name: String) {
+        viewModelScope.launch { dao.rename(routeId, name.trim()) }
+    }
 
     fun delete(onDone: () -> Unit) {
         offlineMaps.delete(routeId)
@@ -123,15 +160,16 @@ class RouteDetailViewModel(
 fun RouteDetailScreen(
     viewModel: RouteDetailViewModel,
     onBack: () -> Unit,
-    onEditName: () -> Unit,
     onEditNodes: () -> Unit,
     onNavigate: () -> Unit,
 ) {
     val route by viewModel.route.collectAsStateWithLifecycle()
     val offline by viewModel.offline.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
     val gpx = rememberGpxExport()
     val download = rememberOfflineMapDownload()
+    val navigate = rememberNavigateStarter { onNavigate() }
 
     Scaffold(
         topBar = {
@@ -153,8 +191,9 @@ fun RouteDetailScreen(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            RouteMap(r, onClick = onEditNodes)
             Button(
-                onClick = onNavigate,
+                onClick = { navigate.start(r.id, offlineState(offline, r.nodesKey)) },
                 enabled = r.refs.size >= 2,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
             ) {
@@ -171,10 +210,18 @@ fun RouteDetailScreen(
             Section(title = "Naam") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(r.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    FilledTonalButton(onClick = onEditName) {
+                    FilledTonalButton(onClick = { renaming = true }) {
                         Icon(painterResource(R.drawable.ic_edit), contentDescription = null, modifier = Modifier.size(18.dp))
                         Text("Wijzigen", modifier = Modifier.padding(start = 8.dp))
                     }
+                }
+                if (r.autoName) {
+                    Text(
+                        "Gekozen op basis van start en einde; past zich aan als je de route wijzigt.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
             }
             Section(title = r.length?.let { "Knooppunten · ${formatDistance(it)}" } ?: "Knooppunten") {
@@ -230,6 +277,14 @@ fun RouteDetailScreen(
                 )
             }
         }
+    }
+
+    if (renaming) {
+        RenameDialog(
+            current = route?.name.orEmpty(),
+            onSave = { renaming = false; viewModel.rename(it) },
+            onDismiss = { renaming = false },
+        )
     }
 
     if (confirmDelete) {
@@ -332,6 +387,74 @@ private fun Section(title: String, content: @Composable () -> Unit) {
         Column(Modifier.padding(16.dp)) {
             Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Box(Modifier.padding(top = 8.dp)) { Column { content() } }
+        }
+    }
+}
+
+/** De naam wijzigen, direct op het routescherm. */
+@Composable
+private fun RenameDialog(current: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf(TextFieldValue(current, selection = TextRange(0, current.length))) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    val valid = text.text.isNotBlank()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Naam van de route") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                singleLine = true,
+                isError = !valid,
+                supportingText = { if (!valid) Text("Vul een naam in") },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (valid) onSave(text.text) }),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+        },
+        confirmButton = { TextButton(onClick = { onSave(text.text) }, enabled = valid) { Text("Opslaan") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annuleren") } },
+    )
+}
+
+private val MAP_HEIGHT = 180.dp
+
+/** Kaartje van de route; tikken opent het bewerken van de knooppunten. */
+@Composable
+private fun RouteMap(route: RouteDetail, onClick: () -> Unit) {
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().height(MAP_HEIGHT).clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClickLabel = "Knooppunten bewerken", onClick = onClick),
+    ) {
+        val w = (maxWidth.value * density).roundToInt()
+        val h = (MAP_HEIGHT.value * density).roundToInt()
+        val track = route.track
+        val image by produceState<ImageBitmap?>(null, route.version, track != null, w) {
+            if (track != null && w > 0) value = context.app.thumbnails.get(route.version, track, w, h, density).asImageBitmap()
+        }
+        image?.let { Image(it, contentDescription = "Kaart van de route", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        if (track == null && route.refs.size < 2) {
+            Text(
+                "Nog geen route. Tik om knooppunten te kiezen.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.Center).padding(16.dp),
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            shadowElevation = 2.dp,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
+        ) {
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_edit), contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                Text("Bewerken", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 6.dp))
+            }
         }
     }
 }

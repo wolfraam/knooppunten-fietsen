@@ -63,18 +63,21 @@ class RouteThumbnails(context: Context) {
                 file.takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
                     ?: render(track, width, height, density).let { (bitmap, complete) ->
                         // Alleen bewaren als de kaart gelukt is; anders later opnieuw proberen.
-                        if (complete) save(key, file, bitmap)
+                        if (complete) save(key, file, bitmap, "-${width}x$height.png")
                         bitmap
                     }
             }.also { memory.put(name, it) }
         }
     }
 
-    private fun save(key: String, file: File, bitmap: Bitmap) {
+    private fun save(key: String, file: File, bitmap: Bitmap, sizeSuffix: String) {
         thumbDir.mkdirs()
-        // Oudere kaartjes van dezelfde route opruimen.
+        // Oudere kaartjes van dezelfde route en dezelfde maat opruimen (lijst en routescherm
+        // hebben elk hun eigen maat).
         val routePrefix = key.substringBefore('-') + "-"
-        thumbDir.listFiles()?.filter { it.name.startsWith(routePrefix) && it.name != file.name }?.forEach { it.delete() }
+        thumbDir.listFiles()
+            ?.filter { it.name.startsWith(routePrefix) && it.name.endsWith(sizeSuffix) && it.name != file.name }
+            ?.forEach { it.delete() }
         runCatching { file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
     }
 

@@ -25,6 +25,7 @@ import nl.fietsknooppunt.data.KnooppuntNetwork
 import nl.fietsknooppunt.data.Place
 import nl.fietsknooppunt.data.PlaceKind
 import nl.fietsknooppunt.ui.map.MapAttribution
+import nl.fietsknooppunt.data.MapArea
 import nl.fietsknooppunt.ui.map.NL_CENTER
 import nl.fietsknooppunt.ui.map.PDOK_STYLE_URI
 import nl.fietsknooppunt.ui.map.rememberPdokMapView
@@ -53,7 +54,7 @@ fun KnooppuntMap(
     onTap: (Knooppunt) -> Unit,
     onZoomChanged: (Double) -> Unit,
     /** Midden van de kaart na elke verschuiving of zoom (voor de volgorde van zoekresultaten). */
-    onCenterChanged: (lat: Double, lon: Double) -> Unit,
+    onCenterChanged: (lat: Double, lon: Double, zoom: Double) -> Unit,
     focus: FocusRequest?,
     pin: PinRequest?,
     onPinTap: () -> Unit,
@@ -63,6 +64,8 @@ fun KnooppuntMap(
     onOrientation: (Float) -> Unit,
     /** Elke nieuwe waarde (> 0) draait de kaart terug naar noord boven. */
     northUpRequest: Int,
+    /** Waar de kaart was bij het vorige gebruik; beginpunt voor een lege route zonder bekende eigen locatie. */
+    lastArea: MapArea?,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -74,7 +77,23 @@ fun KnooppuntMap(
     val currentOnOrientation by rememberUpdatedState(onOrientation)
     val latestLocate by rememberUpdatedState(locate)
 
-    val mapView = rememberPdokMapView(MIN_ZOOM, MAX_ZOOM, CameraPosition.Builder().target(NL_CENTER).zoom(START_ZOOM).build())
+    // Een bestaande route komt hieronder in beeld. Een lege route begint waar je bent (als dat
+    // bekend is), anders waar je de vorige keer keek, anders heel Nederland.
+    val start = remember {
+        val empty = state.points.isEmpty()
+        val known = if (empty && hasLocationPermission(context)) {
+            recentKnownLocation(context.getSystemService(LocationManager::class.java), START_LOCATION_MAX_AGE_MS)
+        } else {
+            null
+        }
+        when {
+            known != null -> CameraPosition.Builder().target(LatLng(known.latitude, known.longitude)).zoom(DETAIL_ZOOM).build()
+            empty && lastArea != null -> CameraPosition.Builder().target(LatLng(lastArea.lat, lastArea.lon))
+                .zoom(lastArea.zoom.coerceIn(EditMapLayers.MIN_ZOOM_NETWORK, MAX_ZOOM)).build()
+            else -> CameraPosition.Builder().target(NL_CENTER).zoom(START_ZOOM).build()
+        }
+    }
+    val mapView = rememberPdokMapView(MIN_ZOOM, MAX_ZOOM, start)
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var layers by remember { mutableStateOf<EditMapLayers?>(null) }
     val tracker = remember { LocationTracker(context) }
@@ -96,7 +115,7 @@ fun KnooppuntMap(
             m.addOnCameraIdleListener {
                 val camera = m.cameraPosition
                 currentOnZoom(camera.zoom)
-                camera.target?.let { currentOnCenter(it.latitude, it.longitude) }
+                camera.target?.let { currentOnCenter(it.latitude, it.longitude, camera.zoom) }
                 layers?.updateWindow(m.projection.visibleRegion.latLngBounds, camera.zoom)
             }
             m.addOnMapClickListener { latLng ->
@@ -247,4 +266,6 @@ private const val START_ZOOM = 7.0
 private const val DETAIL_ZOOM = 13.0
 private const val LOCATE_ZOOM = 14.0
 private const val LOCATE_TIMEOUT_MS = 30_000L
+/** Een eigen locatie van een paar uur oud is nog een beter beginpunt dan heel Nederland. */
+private const val START_LOCATION_MAX_AGE_MS = 6 * 60 * 60_000L
 private const val NORTH_UP_MS = 400

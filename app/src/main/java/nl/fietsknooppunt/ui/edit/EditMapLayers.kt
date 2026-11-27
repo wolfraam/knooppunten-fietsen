@@ -506,5 +506,10 @@ class EditMapLayers(
 
         /** Vulkleur van automatische tussenpunten, voor de legenda. */
         val AUTO_FILL_COLOR = androidx.compose.ui.graphics.Color(AUTO_FILL)
+        /** Overige kleuren van de kaart, voor de legenda (zie [updateNodes]). */
+        val NODE_BORDER_COLOR = androidx.compose.ui.graphics.Color(NODE_BORDER)
+        val SUGGESTION_RING_COLOR = androidx.compose.ui.graphics.Color(SUGGESTION_RING)
+        val ANCHOR_RING_COLOR = androidx.compose.ui.graphics.Color(ANCHOR_RING)
+        val BADGE_COLOR = androidx.compose.ui.graphics.Color(INK)
     }
 }

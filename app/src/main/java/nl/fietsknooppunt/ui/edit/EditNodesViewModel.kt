@@ -11,19 +11,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import nl.fietsknooppunt.data.AppSettings
 import nl.fietsknooppunt.data.Knooppunt
 import nl.fietsknooppunt.data.KnooppuntNetwork
 import nl.fietsknooppunt.data.KnooppuntRepository
 import nl.fietsknooppunt.data.Place
 import nl.fietsknooppunt.data.PlaceIndex
 import nl.fietsknooppunt.data.PlaceRepository
+import nl.fietsknooppunt.data.MapArea
 import nl.fietsknooppunt.data.RouteDao
+import nl.fietsknooppunt.data.RouteNames
 import nl.fietsknooppunt.data.autoMask
 import nl.fietsknooppunt.data.points
 
 data class EditNodesUiState(
     val loading: Boolean = true,
     val routeName: String = "",
+    /** Er is in dit scherm iets veranderd (en dus bewaard). */
+    val saved: Boolean = false,
     val network: KnooppuntNetwork? = null,
     val edit: EditState = EditState(),
     /** Eenmalige melding (snackbar); wordt gewist met [EditNodesViewModel.messageShown]. */
@@ -35,6 +40,8 @@ data class EditNodesUiState(
 
 data class PlaceSearchState(
     val open: Boolean = false,
+    /** Eerste keer zonder bekend kaartgebied: "Waar wil je fietsen?" in plaats van een kale zoekbalk. */
+    val intro: Boolean = false,
     /** De plaatsenlijst wordt nog geladen. */
     val loading: Boolean = false,
     val query: String = "",
@@ -43,10 +50,19 @@ data class PlaceSearchState(
 
 class EditNodesViewModel(
     private val routeId: Long,
+    /** Net aangemaakt vanuit de lijst: zonder knooppunten verlaten gooit de route weer weg. */
+    private val isNew: Boolean,
     private val dao: RouteDao,
     private val knooppunten: KnooppuntRepository,
     private val plaatsen: PlaceRepository,
+    private val settings: AppSettings,
 ) : ViewModel() {
+
+    /** Waar de kaart begint als de route nog leeg is: het laatst bekeken gebied, als dat er is. */
+    val lastArea: MapArea? = settings.lastEditArea
+
+    /** De naam volgt de route zolang de gebruiker zelf geen naam heeft gekozen. */
+    private var autoName = false
 
     private val _state = MutableStateFlow(EditNodesUiState())
     val state: StateFlow<EditNodesUiState> = _state.asStateFlow()
@@ -59,6 +75,7 @@ class EditNodesViewModel(
             val network = knooppunten.network()
             val route = dao.get(routeId)
             router = Router { a, b, avoid -> network.shortestRoute(a, b, avoid) }
+            autoName = route?.autoName == true
             _state.value = EditNodesUiState(
                 loading = false,
                 routeName = route?.name.orEmpty(),
@@ -129,14 +146,19 @@ class EditNodesViewModel(
     private var centerLat: Double? = null
     private var centerLon: Double? = null
 
-    fun onMapCenter(lat: Double, lon: Double) {
+    fun onMapCenter(lat: Double, lon: Double, zoom: Double) {
         centerLat = lat
         centerLon = lon
+        // Alleen als er knooppunten te zien waren: een uitgezoomd beeld van heel Nederland is geen beginpunt.
+        if (zoom >= EditMapLayers.MIN_ZOOM_NETWORK) settings.lastEditArea = MapArea(lat, lon, zoom)
     }
 
-    /** Opent het zoekscherm; de vorige zoekterm blijft staan, met verse volgorde voor het huidige kaartbeeld. */
-    fun openSearch() {
-        _state.update { it.copy(search = it.search.copy(open = true, loading = placeIndex == null)) }
+    /**
+     * Opent het zoekscherm; de vorige zoekterm blijft staan, met verse volgorde voor het huidige kaartbeeld.
+     * @param intro als welkom: de kaart weet nog niet waar de gebruiker wil fietsen.
+     */
+    fun openSearch(intro: Boolean = false) {
+        _state.update { it.copy(search = it.search.copy(open = true, intro = intro, loading = placeIndex == null)) }
         if (placeIndex != null) {
             onSearchQuery(_state.value.search.query)
             return
@@ -154,24 +176,56 @@ class EditNodesViewModel(
         _state.update { it.copy(search = it.search.copy(query = query, results = results)) }
     }
 
-    fun closeSearch() = _state.update { it.copy(search = it.search.copy(open = false)) }
+    fun closeSearch() = _state.update { it.copy(search = it.search.copy(open = false, intro = false)) }
 
     fun onPlacePicked(place: Place) = _state.update {
-        it.copy(search = it.search.copy(open = false), pin = PinRequest(place))
+        it.copy(search = it.search.copy(open = false, intro = false), pin = PinRequest(place))
     }
 
     fun clearPin() = _state.update { it.copy(pin = null) }
 
     private fun apply(edit: EditState) {
         val changed = edit.route != _state.value.edit.route
-        _state.update { it.copy(edit = edit) }
+        _state.update { it.copy(edit = edit, saved = it.saved || changed) }
         if (changed) {
             // Niet annuleerbaar: de wijziging moet ook bewaard worden als het scherm direct sluit.
             // De mutex houdt de schrijfacties in volgorde.
             viewModelScope.launch {
-                withContext(NonCancellable) { writeLock.withLock { dao.updateNodes(routeId, edit.points, edit.route.autoMask()) } }
+                withContext(NonCancellable) {
+                    writeLock.withLock {
+                        dao.updateNodes(routeId, edit.points, edit.route.autoMask())
+                        if (autoName) {
+                            val name = autoNameFor(edit.points)
+                            dao.setAutoName(routeId, name)
+                            _state.update { it.copy(routeName = name) }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /** "Hilversum – Baarn" voor de route [points]; "Nieuwe route" zolang er geen twee punten zijn. */
+    private suspend fun autoNameFor(points: List<Long>): String {
+        val network = _state.value.network ?: return RouteNames.NEW
+        val first = points.firstOrNull()?.let { network[it] }
+        val last = points.lastOrNull()?.let { network[it] }
+        if (points.size < 2 || first == null || last == null) return RouteNames.NEW
+        return RouteNames.name(plaatsen.index(), first.lat to first.lon, last.lat to last.lon, first.ref, last.ref)
+    }
+
+    /**
+     * Scherm verlaten. Een nieuwe route waar niets in is gezet wordt weer weggegooid;
+     * [onDone] krijgt dan `true`.
+     */
+    fun leave(onDone: (discarded: Boolean) -> Unit) {
+        val discard = isNew && _state.value.edit.points.isEmpty() && !_state.value.loading
+        if (discard) {
+            viewModelScope.launch {
+                withContext(NonCancellable) { writeLock.withLock { dao.delete(routeId) } }
+            }
+        }
+        onDone(discard)
     }
 
     private val writeLock = Mutex()

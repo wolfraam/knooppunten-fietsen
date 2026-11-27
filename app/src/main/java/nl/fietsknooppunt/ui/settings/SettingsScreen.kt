@@ -79,6 +79,7 @@ private val MODES = listOf(
 fun SettingsScreen(settings: AppSettings, onBack: () -> Unit) {
     val mode by settings.navigationMode.collectAsStateWithLifecycle()
     val voice by settings.voice.collectAsStateWithLifecycle()
+    val askOffline by settings.askOfflineMap.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
             TopAppBar(
@@ -135,6 +136,25 @@ fun SettingsScreen(settings: AppSettings, onBack: () -> Unit) {
                             }
                         }
                     }
+                }
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            ) {
+                Column(Modifier.padding(vertical = 12.dp)) {
+                    Text(
+                        "Offline kaart",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                    SwitchRow(
+                        "Vragen voor het navigeren",
+                        "Als de kaart van de route nog niet op je telefoon staat: vragen of hij gedownload moet worden.",
+                        askOffline,
+                        settings::setAskOfflineMap,
+                    )
                 }
             }
             Text(

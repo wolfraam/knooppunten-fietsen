@@ -1,7 +1,14 @@
 package nl.fietsknooppunt.ui.routes
 
 import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -13,10 +20,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -132,6 +142,90 @@ fun OfflineBadge(map: OfflineMap?, state: OfflineState, size: Dp = 16.dp) {
             contentDescription = "Offline kaart verouderd",
             tint = Orange,
             modifier = Modifier.size(size),
+        )
+    }
+}
+
+/** Navigeren starten vanuit een scherm; zie [rememberNavigateStarter]. */
+class NavigateStarter internal constructor(val start: (routeId: Long, state: OfflineState) -> Unit)
+
+private data class OfflinePrompt(val routeId: Long, val nodeIds: List<Long>, val track: RouteTrack, val bytes: Long, val outdated: Boolean)
+
+/**
+ * Start het navigeren met [onNavigate]. Staat de kaart van de route nog niet (of niet meer
+ * actueel) op de telefoon, dan eerst de vraag of die gedownload moet worden, zodat de gebruiker
+ * niet onderweg zonder kaart komt te staan. "Niet meer vragen" is terug te zetten in de instellingen.
+ */
+@Composable
+fun rememberNavigateStarter(onNavigate: (Long) -> Unit): NavigateStarter {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var prompt by remember { mutableStateOf<OfflinePrompt?>(null) }
+    var dontAsk by remember { mutableStateOf(false) }
+    val app = context.app
+
+    prompt?.let { p ->
+        val close = {
+            prompt = null
+            if (dontAsk) app.settings.setAskOfflineMap(false)
+        }
+        AlertDialog(
+            onDismissRequest = { prompt = null },
+            title = { Text(if (p.outdated) "Kaart bijwerken?" else "Kaart voor onderweg?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        if (p.outdated) {
+                            "De route is gewijzigd sinds je de kaart downloadde. Werk hem bij, dan staat de " +
+                                "hele route op je telefoon (ongeveer ${formatMegabytes(p.bytes)})."
+                        } else {
+                            "Met de kaart op je telefoon heb je onderweg geen internet nodig. Ongeveer " +
+                                "${formatMegabytes(p.bytes)}; de download loopt door terwijl je navigeert."
+                        },
+                    )
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(value = dontAsk, role = Role.Checkbox, onValueChange = { dontAsk = it }),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = dontAsk, onCheckedChange = null)
+                        Text("Niet meer vragen", modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    close()
+                    app.offlineMaps.download(p.routeId, p.nodeIds, p.track)
+                    onNavigate(p.routeId)
+                }) { Text(if (p.outdated) "Bijwerken" else "Downloaden") }
+            },
+            dismissButton = {
+                TextButton(onClick = { close(); onNavigate(p.routeId) }) { Text("Zonder kaart") }
+            },
+        )
+    }
+
+    val currentOnNavigate by rememberUpdatedState(onNavigate)
+    return remember(context, scope) {
+        NavigateStarter(
+            start = { id, state ->
+                val ask = app.settings.askOfflineMap.value && (state == OfflineState.NONE || state == OfflineState.OUTDATED)
+                if (!ask) {
+                    currentOnNavigate(id)
+                } else {
+                    scope.launch {
+                        val route = app.database.routeDao().get(id) ?: return@launch
+                        val network = app.knooppunten.network()
+                        val track = withContext(Dispatchers.Default) { RouteTrack.build(network, route.nodeIds) }
+                        if (track == null) {
+                            currentOnNavigate(id)
+                            return@launch
+                        }
+                        dontAsk = false
+                        prompt = OfflinePrompt(id, route.nodeIds, track, app.offlineMaps.estimate(track), state == OfflineState.OUTDATED)
+                    }
+                }
+            },
         )
     }
 }

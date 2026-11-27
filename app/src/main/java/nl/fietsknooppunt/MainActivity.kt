@@ -18,8 +18,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import nl.fietsknooppunt.ui.edit.EditNodesScreen
 import nl.fietsknooppunt.ui.edit.EditNodesViewModel
-import nl.fietsknooppunt.ui.name.EditNameScreen
-import nl.fietsknooppunt.ui.name.EditNameViewModel
 import nl.fietsknooppunt.ui.navigate.NavigateScreen
 import nl.fietsknooppunt.ui.navigate.NavigateViewModel
 import nl.fietsknooppunt.ui.route.RouteDetailScreen
@@ -54,6 +52,12 @@ private fun AppNavigation() {
             RouteListScreen(
                 vm,
                 onOpen = { id -> nav.navigate("route/$id") },
+                // Nieuwe route: meteen knooppunten kiezen; het routescherm ligt eronder, zodat
+                // Klaar daar uitkomt (met Navigeren bovenaan).
+                onCreated = { id ->
+                    nav.navigate("route/$id")
+                    nav.navigate("route/$id/knooppunten?nieuw=true")
+                },
                 onNavigate = { id -> nav.navigate("route/$id/navigeren") },
                 onSettings = { nav.navigate("instellingen") },
             )
@@ -69,24 +73,26 @@ private fun AppNavigation() {
             RouteDetailScreen(
                 viewModel = vm,
                 onBack = { nav.popBackStack() },
-                onEditName = { nav.navigate("route/$id/naam") },
                 onEditNodes = { nav.navigate("route/$id/knooppunten") },
                 onNavigate = { nav.navigate("route/$id/navigeren") },
             )
         }
-        composable("route/{id}/naam", arguments = idArg) { entry ->
+        composable(
+            "route/{id}/knooppunten?nieuw={nieuw}",
+            arguments = idArg + navArgument("nieuw") { type = NavType.BoolType; defaultValue = false },
+        ) { entry ->
             val id = entry.arguments!!.getLong("id")
-            val vm: EditNameViewModel = viewModel(factory = viewModelFactory {
-                initializer { EditNameViewModel(id, dao) }
-            })
-            EditNameScreen(vm, onBack = { nav.popBackStack() })
-        }
-        composable("route/{id}/knooppunten", arguments = idArg) { entry ->
-            val id = entry.arguments!!.getLong("id")
+            val isNew = entry.arguments!!.getBoolean("nieuw")
             val vm: EditNodesViewModel = viewModel(factory = viewModelFactory {
-                initializer { EditNodesViewModel(id, dao, app.knooppunten, app.plaatsen) }
+                initializer { EditNodesViewModel(id, isNew, dao, app.knooppunten, app.plaatsen, app.settings) }
             })
-            EditNodesScreen(vm, onBack = { nav.popBackStack() })
+            EditNodesScreen(
+                vm,
+                onBack = { discarded ->
+                    // Een nieuwe route zonder knooppunten is weggegooid: terug naar de lijst.
+                    if (discarded) nav.popBackStack("routes", inclusive = false) else nav.popBackStack()
+                },
+            )
         }
         composable("route/{id}/navigeren", arguments = idArg) { entry ->
             val id = entry.arguments!!.getLong("id")
