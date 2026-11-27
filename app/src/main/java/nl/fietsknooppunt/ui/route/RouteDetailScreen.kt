@@ -23,6 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import nl.fietsknooppunt.R
@@ -57,26 +59,58 @@ import nl.fietsknooppunt.data.KnooppuntRepository
 import nl.fietsknooppunt.data.RouteDao
 import nl.fietsknooppunt.navigation.RouteTrack
 import nl.fietsknooppunt.navigation.formatDistance
+import nl.fietsknooppunt.offline.OfflineMap
+import nl.fietsknooppunt.offline.OfflineMaps
+import nl.fietsknooppunt.ui.routes.OfflineBadge
+import nl.fietsknooppunt.ui.routes.OfflineState
+import nl.fietsknooppunt.ui.routes.formatMegabytes
+import nl.fietsknooppunt.ui.routes.offlineState
 import nl.fietsknooppunt.ui.routes.rememberGpxExport
+import nl.fietsknooppunt.ui.routes.rememberOfflineMapDownload
 
-/** [length] in meters over de weg; null zolang het netwerk laadt of zonder knooppunten. */
-data class RouteDetail(val id: Long, val name: String, val refs: List<String>, val length: Double?)
+/**
+ * [length] in meters over de weg; null zolang het netwerk laadt of zonder knooppunten.
+ * [mapBytes] is de geschatte grootte van de offline kaart; [nodesKey] zie [OfflineMaps.nodesKey].
+ */
+data class RouteDetail(
+    val id: Long,
+    val name: String,
+    val refs: List<String>,
+    val length: Double?,
+    val mapBytes: Long?,
+    val nodesKey: String,
+)
 
-class RouteDetailViewModel(private val routeId: Long, private val dao: RouteDao, knooppunten: KnooppuntRepository) : ViewModel() {
+class RouteDetailViewModel(
+    private val routeId: Long,
+    private val dao: RouteDao,
+    knooppunten: KnooppuntRepository,
+    private val offlineMaps: OfflineMaps,
+) : ViewModel() {
     /** `null` zolang er geladen wordt of als de route niet (meer) bestaat. */
     val route: StateFlow<RouteDetail?> =
         combine(dao.observe(routeId), flow { emit(null); emit(knooppunten.network()) }) { route, network ->
             route?.let { r ->
+                val track = network?.let { RouteTrack.build(it, r.nodeIds) }
                 RouteDetail(
                     id = r.id,
                     name = r.name,
                     refs = r.nodeIds.map { network?.get(it)?.ref ?: "…" },
-                    length = network?.let { RouteTrack.build(it, r.nodeIds)?.length },
+                    length = track?.length,
+                    mapBytes = track?.let { offlineMaps.estimate(it) },
+                    nodesKey = OfflineMaps.nodesKey(r.nodeIds),
                 )
             }
         }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
+    /** Offline kaart van deze route, als die er is (of downloadt). */
+    val offline: StateFlow<OfflineMap?> = offlineMaps.maps.map { it[routeId] }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), offlineMaps.maps.value[routeId])
+
+    fun deleteOfflineMap() = offlineMaps.delete(routeId)
+
     fun delete(onDone: () -> Unit) {
+        offlineMaps.delete(routeId)
         viewModelScope.launch {
             dao.delete(routeId)
             onDone()
@@ -94,8 +128,10 @@ fun RouteDetailScreen(
     onNavigate: () -> Unit,
 ) {
     val route by viewModel.route.collectAsStateWithLifecycle()
+    val offline by viewModel.offline.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf(false) }
     val gpx = rememberGpxExport()
+    val download = rememberOfflineMapDownload()
 
     Scaffold(
         topBar = {
@@ -117,6 +153,21 @@ fun RouteDetailScreen(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Button(
+                onClick = onNavigate,
+                enabled = r.refs.size >= 2,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, modifier = Modifier.size(20.dp))
+                Text("Navigeren", modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
+            }
+            if (r.refs.size < 2) {
+                Text(
+                    "Voeg minstens twee knooppunten toe om te kunnen navigeren.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Section(title = "Naam") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(r.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
@@ -169,19 +220,13 @@ fun RouteDetailScreen(
                     }
                 }
             }
-            Button(
-                onClick = onNavigate,
-                enabled = r.refs.size >= 2,
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-            ) {
-                Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, modifier = Modifier.size(20.dp))
-                Text("Navigeren", modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleMedium)
-            }
-            if (r.refs.size < 2) {
-                Text(
-                    "Voeg minstens twee knooppunten toe om te kunnen navigeren.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (r.refs.isNotEmpty()) {
+                OfflineMapSection(
+                    map = offline,
+                    state = offlineState(offline, r.nodesKey),
+                    estimate = r.mapBytes,
+                    onDownload = { download.start(r.id) },
+                    onDelete = viewModel::deleteOfflineMap,
                 )
             }
         }
@@ -199,6 +244,82 @@ fun RouteDetailScreen(
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Annuleren") } },
         )
+    }
+}
+
+/** Kaart van de route vooraf downloaden, zodat er onderweg geen internet nodig is. */
+@Composable
+private fun OfflineMapSection(
+    map: OfflineMap?,
+    state: OfflineState,
+    estimate: Long?,
+    onDownload: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Section(title = "Offline kaart") {
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        when (state) {
+            OfflineState.NONE -> {
+                Text(
+                    "Download de kaart langs de route (1 km aan weerszijden), dan heb je onderweg geen internet nodig." +
+                        (estimate?.let { " Ongeveer ${formatMegabytes(it)}." } ?: ""),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = muted,
+                )
+                OutlinedButton(onClick = onDownload, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    Icon(painterResource(R.drawable.ic_map), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("Kaart downloaden", modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+            OfflineState.DOWNLOADING -> {
+                val m = map ?: return@Section
+                val progress = m.progress
+                if (m.requiredResources > 0) {
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                Text(
+                    when {
+                        m.waiting -> "Wacht op internet… ${(progress * 100).toInt()}%"
+                        m.requiredResources <= 0 -> "Voorbereiden…"
+                        else -> "Downloaden… ${(progress * 100).toInt()}% · ${formatMegabytes(m.completedBytes)}"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = muted,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                OutlinedButton(onClick = onDelete, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    Text("Stoppen")
+                }
+            }
+            OfflineState.READY, OfflineState.OUTDATED -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OfflineBadge(map, state, size = 20.dp)
+                    Text(
+                        if (state == OfflineState.READY) {
+                            "Kaart staat op je telefoon · ${formatMegabytes(map?.completedBytes ?: 0)}"
+                        } else {
+                            "De route is gewijzigd; de kaart dekt de nieuwe route misschien niet helemaal."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = muted,
+                        modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
+                Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state == OfflineState.OUTDATED) {
+                        OutlinedButton(onClick = onDownload, modifier = Modifier.weight(1f)) {
+                            Icon(painterResource(R.drawable.ic_sync), contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Bijwerken", modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+                    OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) {
+                        Text("Verwijderen")
+                    }
+                }
+            }
+        }
     }
 }
 

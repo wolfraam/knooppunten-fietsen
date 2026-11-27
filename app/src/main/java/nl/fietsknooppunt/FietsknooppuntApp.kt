@@ -11,6 +11,7 @@ import nl.fietsknooppunt.data.KnooppuntRepository
 import nl.fietsknooppunt.data.PlaceRepository
 import nl.fietsknooppunt.data.RouteDatabase
 import nl.fietsknooppunt.navigation.NavigationSession
+import nl.fietsknooppunt.offline.OfflineMaps
 import nl.fietsknooppunt.ui.routes.RouteThumbnails
 import nl.fietsknooppunt.ui.map.PdokTileClipInterceptor
 import okhttp3.Dispatcher
@@ -30,6 +31,8 @@ class FietsknooppuntApp : Application() {
     /** Werk dat zo lang loopt als de app (de lopende navigatie). */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val navigation by lazy { NavigationSession(scope, database.routeDao(), knooppunten) }
+    /** Gedownloade kaarten per route; alleen op de hoofdthread gebruiken. */
+    val offlineMaps by lazy { OfflineMaps(this, scope) }
 
     override fun onCreate() {
         super.onCreate()
@@ -51,6 +54,8 @@ class FietsknooppuntApp : Application() {
                 override fun onError(message: String) {}
             })
         }
+        // Onderbroken kaartdownloads hervatten; kaarten van verwijderde routes opruimen.
+        offlineMaps.start { id -> database.routeDao().get(id) != null }
         // Tegels en kaartjes van de vroegere rasterkaart (osmdroid) opruimen.
         scope.launch(Dispatchers.IO) {
             RouteThumbnails.OLD_DIRS.forEach { File(cacheDir, it).deleteRecursively() }

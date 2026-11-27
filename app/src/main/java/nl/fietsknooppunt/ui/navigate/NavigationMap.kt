@@ -26,6 +26,7 @@ import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.gestures.MoveGestureDetector
+import org.maplibre.android.gestures.RotateGestureDetector
 import org.maplibre.android.gestures.StandardScaleGestureDetector
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
@@ -34,31 +35,44 @@ import kotlin.math.cos
 import kotlin.math.log2
 import kotlin.math.sin
 
+/** Hoe de navigatiekaart gedraaid staat. */
+enum class MapRotation {
+    /** Rijrichting boven: de kaart draait mee. */
+    HEADING_UP,
+    NORTH_UP,
+    /** Met twee vingers zelf gedraaid: de kaart blijft zo staan. */
+    FREE,
+}
+
 /**
  * Kaart tijdens het navigeren: vectorkaart van PDOK via MapLibre, zodat straatnamen rechtop
  * blijven als de kaart meedraait. Met [follow] blijft de eigen positie in beeld (iets onder het
- * midden, zodat je verder vooruit kijkt); met [headingUp] draait de kaart mee met de rijrichting.
+ * midden, zodat je verder vooruit kijkt); [rotation] bepaalt hoe de kaart draait. Draaien met twee
+ * vingers meldt [onUserRotate] (dan hoort [rotation] [MapRotation.FREE] te worden).
  * [onOrientation] meldt hoe de kaart gedraaid staat (graden, tegen de klok in), voor het kompas.
  */
 @Composable
 fun NavigationMap(
     track: RouteTrack,
     ui: NavigateUiState,
-    headingUp: Boolean,
+    rotation: MapRotation,
     follow: Boolean,
     onUserDrag: () -> Unit,
+    onUserRotate: () -> Unit,
     onOrientation: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val currentOnUserDrag by rememberUpdatedState(onUserDrag)
+    val currentOnUserRotate by rememberUpdatedState(onUserRotate)
     val currentOnOrientation by rememberUpdatedState(onOrientation)
 
     val mapView = rememberPdokMapView(MIN_ZOOM, MAX_ZOOM, CameraPosition.Builder().target(NL_CENTER).zoom(7.0).build())
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var layers by remember { mutableStateOf<NavigationLayers?>(null) }
-    /** Tijdens knijpen niet aan de camera trekken. */
+    /** Tijdens knijpen of draaien niet aan de camera trekken. */
     val scaling = remember { booleanArrayOf(false) }
+    val rotating = remember { booleanArrayOf(false) }
     /** Bij de eerste positie en bij opnieuw volgen inzoomen als de kaart ver uitgezoomd staat. */
     val zoomInOnFollow = remember { booleanArrayOf(true) }
     /** Zelf gezoomd terwijl je naast de route zit: dan alleen nog uitzoomen als het terugkeerpunt buiten beeld valt. */
@@ -67,10 +81,18 @@ fun NavigationMap(
     LaunchedEffect(mapView) {
         mapView.getMapAsync { m ->
             m.uiSettings.apply {
-                // Draaien doet de app zelf (rijrichting of noord boven); kantelen is niet nodig.
-                isRotateGesturesEnabled = false
+                // Draaien met twee vingers mag; kantelen is niet nodig.
+                isRotateGesturesEnabled = true
                 isTiltGesturesEnabled = false
             }
+            m.addOnRotateListener(object : MapLibreMap.OnRotateListener {
+                override fun onRotateBegin(detector: RotateGestureDetector) {
+                    rotating[0] = true
+                    currentOnUserRotate()
+                }
+                override fun onRotate(detector: RotateGestureDetector) = Unit
+                override fun onRotateEnd(detector: RotateGestureDetector) { rotating[0] = false }
+            })
             m.addOnMoveListener(object : MapLibreMap.OnMoveListener {
                 override fun onMoveBegin(detector: MoveGestureDetector) = Unit
                 override fun onMove(detector: MoveGestureDetector) {
@@ -112,13 +134,13 @@ fun NavigationMap(
     }
 
     // Kompas aangetikt terwijl je rondkijkt op de kaart: alleen draaien, niet verspringen.
-    LaunchedEffect(map, headingUp) {
+    LaunchedEffect(map, rotation) {
         val m = map ?: return@LaunchedEffect
-        if (follow) return@LaunchedEffect
-        m.animateCamera(CameraUpdateFactory.bearingTo(targetBearing(headingUp, ui.heading, m)), ANIMATION_MS)
+        if (follow || rotation == MapRotation.FREE) return@LaunchedEffect
+        m.animateCamera(CameraUpdateFactory.bearingTo(targetBearing(rotation, ui.heading, m)), ANIMATION_MS)
     }
 
-    LaunchedEffect(map, ui.position, ui.heading, follow, headingUp, ui.rejoin) {
+    LaunchedEffect(map, ui.position, ui.heading, follow, rotation, ui.rejoin) {
         if (!follow) {
             // De gebruiker kijkt rond; bij weer volgen (knop "Volg mijn positie") opnieuw inzoomen.
             zoomInOnFollow[0] = true
@@ -126,9 +148,9 @@ fun NavigationMap(
         }
         val m = map ?: return@LaunchedEffect
         val pos = ui.position ?: return@LaunchedEffect
-        if (mapView.height == 0 || scaling[0]) return@LaunchedEffect
+        if (mapView.height == 0 || scaling[0] || rotating[0]) return@LaunchedEffect
         val current = m.cameraPosition
-        val bearing = targetBearing(headingUp, ui.heading, m)
+        val bearing = targetBearing(rotation, ui.heading, m)
         val rejoin = ui.rejoin
         val zoom = if (rejoin != null) {
             // Naast de route: zo ver uitzoomen dat het terugkeerpunt in beeld is; terug op de route weer inzoomen.
@@ -187,9 +209,12 @@ private fun fitZoom(pos: Fix, rejoin: Rejoin, bearing: Double, widthDp: Float, h
     return zoom.coerceIn(MIN_FIT_ZOOM, FOLLOW_ZOOM)
 }
 
-/** Rijrichting boven (als die bekend is), anders noord boven. */
-private fun targetBearing(headingUp: Boolean, heading: Float?, map: MapLibreMap): Double =
-    if (headingUp) heading?.toDouble() ?: map.cameraPosition.bearing else 0.0
+/** Rijrichting boven (als die bekend is), noord boven, of zoals de gebruiker de kaart zelf draaide. */
+private fun targetBearing(rotation: MapRotation, heading: Float?, map: MapLibreMap): Double = when (rotation) {
+    MapRotation.HEADING_UP -> heading?.toDouble() ?: map.cameraPosition.bearing
+    MapRotation.NORTH_UP -> 0.0
+    MapRotation.FREE -> map.cameraPosition.bearing
+}
 
 // MapLibre rekent met tegels van 512 px: zoom 15,5 hier is zoom 16,5 bij osmdroid.
 private const val MIN_ZOOM = 6.0

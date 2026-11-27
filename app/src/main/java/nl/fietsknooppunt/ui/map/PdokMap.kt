@@ -23,7 +23,8 @@ import org.maplibre.android.maps.MapView
  * Pastelversie van de PDOK-vectorstijl (BRT-Achtergrondkaart); zie tools/make_pastel_style.py.
  * Alle kaarten in de app gebruiken deze stijl, zodat ze er hetzelfde uitzien en één tegelcache delen.
  */
-const val PDOK_STYLE_URI = "asset://pdok-pastel.json"
+const val PDOK_STYLE_ASSET = "pdok-pastel.json"
+const val PDOK_STYLE_URI = "asset://$PDOK_STYLE_ASSET"
 
 const val MAP_ATTRIBUTION = "© Kadaster · Knooppunten © OpenStreetMap-bijdragers"
 

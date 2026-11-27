@@ -40,6 +40,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -63,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import nl.fietsknooppunt.R
+import nl.fietsknooppunt.ui.map.MapCompass
 import nl.fietsknooppunt.ui.theme.Orange
 import nl.fietsknooppunt.ui.theme.OrangeContainer
 import nl.fietsknooppunt.ui.theme.OnOrangeContainer
@@ -96,6 +99,8 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
     var zoom by remember { mutableDoubleStateOf(7.0) }
     var focus by remember { mutableStateOf<FocusRequest?>(null) }
     var locate by remember { mutableStateOf<LocateRequest?>(null) }
+    var mapOrientation by remember { mutableFloatStateOf(0f) }
+    var northUpRequest by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val showMessage = { text: String -> scope.launch { snackbar.showSnackbar(text) }; Unit }
@@ -169,8 +174,19 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: () -> Unit) {
                         onPinTap = viewModel::clearPin,
                         locate = locate,
                         onLocateMessage = showMessage,
+                        onOrientation = { mapOrientation = it },
+                        northUpRequest = northUpRequest,
                         modifier = Modifier.fillMaxSize(),
                     )
+                    // Alleen als de kaart gedraaid is: tikken zet noord weer boven.
+                    if (mapOrientation != 0f) {
+                        MapCompass(
+                            orientation = mapOrientation,
+                            label = "Kaart met noord boven",
+                            onClick = { northUpRequest++ },
+                            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+                        )
+                    }
                     MapLegend(
                         zoomedOut = zoom < EditMapLayers.MIN_ZOOM_NETWORK,
                         modifier = Modifier.align(Alignment.TopStart).padding(12.dp),

@@ -49,7 +49,7 @@ private fun AppNavigation() {
     NavHost(navController = nav, startDestination = "routes") {
         composable("routes") {
             val vm: RouteListViewModel = viewModel(factory = viewModelFactory {
-                initializer { RouteListViewModel(dao, app.knooppunten) }
+                initializer { RouteListViewModel(dao, app.knooppunten, app.offlineMaps) }
             })
             RouteListScreen(
                 vm,
@@ -64,7 +64,7 @@ private fun AppNavigation() {
         composable("route/{id}", arguments = idArg) { entry ->
             val id = entry.arguments!!.getLong("id")
             val vm: RouteDetailViewModel = viewModel(factory = viewModelFactory {
-                initializer { RouteDetailViewModel(id, dao, app.knooppunten) }
+                initializer { RouteDetailViewModel(id, dao, app.knooppunten, app.offlineMaps) }
             })
             RouteDetailScreen(
                 viewModel = vm,

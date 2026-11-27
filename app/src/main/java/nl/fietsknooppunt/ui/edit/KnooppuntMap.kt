@@ -60,6 +60,10 @@ fun KnooppuntMap(
     onPinTap: () -> Unit,
     locate: LocateRequest?,
     onLocateMessage: (String) -> Unit,
+    /** Hoe de kaart gedraaid staat (graden, tegen de klok in; 0 = noord boven), voor het kompas. */
+    onOrientation: (Float) -> Unit,
+    /** Elke nieuwe waarde (> 0) draait de kaart terug naar noord boven. */
+    northUpRequest: Int,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -69,6 +73,7 @@ fun KnooppuntMap(
     val currentOnCenter by rememberUpdatedState(onCenterChanged)
     val currentOnPinTap by rememberUpdatedState(onPinTap)
     val currentOnLocateMessage by rememberUpdatedState(onLocateMessage)
+    val currentOnOrientation by rememberUpdatedState(onOrientation)
     val latestLocate by rememberUpdatedState(locate)
 
     val mapView = rememberPdokMapView(MIN_ZOOM, MAX_ZOOM, CameraPosition.Builder().target(NL_CENTER).zoom(START_ZOOM).build())
@@ -81,11 +86,15 @@ fun KnooppuntMap(
     LaunchedEffect(mapView, network) {
         mapView.getMapAsync { m ->
             m.uiSettings.apply {
-                // Noord blijft boven, zoals op een papieren kaart; kantelen is niet nodig.
-                isRotateGesturesEnabled = false
+                // Draaien met twee vingers mag (het kompas zet noord weer boven); kantelen is niet nodig.
+                isRotateGesturesEnabled = true
                 isTiltGesturesEnabled = false
             }
-            m.addOnCameraMoveListener { currentOnZoom(m.cameraPosition.zoom) }
+            m.addOnCameraMoveListener {
+                currentOnZoom(m.cameraPosition.zoom)
+                // Hele graden: het kompas hoeft niet bij elk beeldje opnieuw getekend te worden.
+                currentOnOrientation(-(Math.round(m.cameraPosition.bearing) % 360).toFloat())
+            }
             m.addOnCameraIdleListener {
                 val camera = m.cameraPosition
                 currentOnZoom(camera.zoom)
@@ -168,6 +177,11 @@ fun KnooppuntMap(
         m.animateCamera(update)
     }
 
+    LaunchedEffect(map, northUpRequest) {
+        val m = map ?: return@LaunchedEffect
+        if (northUpRequest > 0) m.animateCamera(CameraUpdateFactory.bearingTo(0.0), NORTH_UP_MS)
+    }
+
     LaunchedEffect(layers, pin) {
         layers?.setPlace(pin?.place)
     }
@@ -238,3 +252,4 @@ private const val START_ZOOM = 7.0
 private const val DETAIL_ZOOM = 13.0
 private const val LOCATE_ZOOM = 14.0
 private const val LOCATE_TIMEOUT_MS = 30_000L
+private const val NORTH_UP_MS = 400

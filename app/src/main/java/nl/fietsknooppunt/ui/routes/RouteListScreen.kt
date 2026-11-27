@@ -76,6 +76,8 @@ import nl.fietsknooppunt.data.Route
 import nl.fietsknooppunt.data.RouteDao
 import nl.fietsknooppunt.navigation.RouteTrack
 import nl.fietsknooppunt.navigation.formatDistance
+import nl.fietsknooppunt.offline.OfflineMap
+import nl.fietsknooppunt.offline.OfflineMaps
 import kotlin.math.roundToInt
 
 /** Een route in de lijst; [track] is null zolang het netwerk laadt of als er geen knooppunten zijn. */
@@ -87,6 +89,8 @@ data class RouteSummary(
     val count: Int,
     val refs: List<String>,
     val track: RouteTrack?,
+    /** Vingerafdruk van de knooppunten; zie [OfflineMaps.nodesKey]. */
+    val nodesKey: String,
 )
 
 fun summarize(route: Route, network: KnooppuntNetwork?): RouteSummary = RouteSummary(
@@ -96,9 +100,14 @@ fun summarize(route: Route, network: KnooppuntNetwork?): RouteSummary = RouteSum
     count = route.nodeIds.size,
     refs = if (network == null) emptyList() else route.nodeIds.map { network[it]?.ref ?: "?" },
     track = network?.let { RouteTrack.build(it, route.nodeIds) },
+    nodesKey = OfflineMaps.nodesKey(route.nodeIds),
 )
 
-class RouteListViewModel(private val dao: RouteDao, knooppunten: KnooppuntRepository) : ViewModel() {
+class RouteListViewModel(
+    private val dao: RouteDao,
+    knooppunten: KnooppuntRepository,
+    private val offlineMaps: OfflineMaps,
+) : ViewModel() {
     val routes: StateFlow<List<RouteSummary>?> =
         combine(dao.observeAll(), flow { emit(null); emit(knooppunten.network()) }) { routes, network ->
             routes.map { summarize(it, network) }
@@ -111,9 +120,15 @@ class RouteListViewModel(private val dao: RouteDao, knooppunten: KnooppuntReposi
         }
     }
 
+    /** Offline kaarten per route-id. */
+    val offline: StateFlow<Map<Long, OfflineMap>> = offlineMaps.maps
+
     fun delete(id: Long) {
+        offlineMaps.delete(id)
         viewModelScope.launch { dao.delete(id) }
     }
+
+    fun deleteOfflineMap(id: Long) = offlineMaps.delete(id)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -125,7 +140,9 @@ fun RouteListScreen(
     onSettings: () -> Unit,
 ) {
     val routes by viewModel.routes.collectAsStateWithLifecycle()
+    val offline by viewModel.offline.collectAsStateWithLifecycle()
     val gpx = rememberGpxExport()
+    val download = rememberOfflineMapDownload()
     var confirmDelete by remember { mutableStateOf<RouteSummary?>(null) }
 
     Scaffold(
@@ -165,10 +182,13 @@ fun RouteListScreen(
                 items(list, key = { it.id }) { route ->
                     RouteCard(
                         route,
+                        offline = offline[route.id],
                         onClick = { onOpen(route.id) },
                         onNavigate = { onNavigate(route.id) },
                         onSaveGpx = { gpx.save(route.id) },
                         onShareGpx = { gpx.share(route.id) },
+                        onDownloadMap = { download.start(route.id) },
+                        onDeleteMap = { viewModel.deleteOfflineMap(route.id) },
                         onDelete = { confirmDelete = route },
                     )
                 }
@@ -196,12 +216,16 @@ private val THUMBNAIL_SIZE = 96.dp
 @Composable
 private fun RouteCard(
     route: RouteSummary,
+    offline: OfflineMap?,
     onClick: () -> Unit,
     onNavigate: () -> Unit,
     onSaveGpx: () -> Unit,
     onShareGpx: () -> Unit,
+    onDownloadMap: () -> Unit,
+    onDeleteMap: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val offlineState = offlineState(offline, route.nodesKey)
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
@@ -220,29 +244,38 @@ private fun RouteCard(
                     )
                     RouteMenu(
                         hasNodes = route.count > 0,
+                        offlineState = offlineState,
+                        onEdit = onClick,
                         onSaveGpx = onSaveGpx,
                         onShareGpx = onShareGpx,
+                        onDownloadMap = onDownloadMap,
+                        onDeleteMap = onDeleteMap,
                         onDelete = onDelete,
                         routeName = route.name,
                     )
                 }
                 val track = route.track
-                Text(
-                    when {
-                        route.count == 0 -> plain("Nog geen knooppunten")
-                        track == null -> plain(nodeCount(route.count))
-                        else -> buildAnnotatedString {
-                            withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)) {
-                                append(formatDistance(track.length))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        when {
+                            route.count == 0 -> plain("Nog geen knooppunten")
+                            track == null -> plain(nodeCount(route.count))
+                            else -> buildAnnotatedString {
+                                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)) {
+                                    append(formatDistance(track.length))
+                                }
+                                append("  ·  ")
+                                append(nodeCount(route.count))
                             }
-                            append("  ·  ")
-                            append(nodeCount(route.count))
-                        }
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp),
+                    )
+                    OfflineBadge(offline, offlineState)
+                }
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
                     NodeChain(route.refs, Modifier.weight(1f).padding(bottom = 6.dp))
                     if (route.count >= 2) {
@@ -269,9 +302,13 @@ private fun nodeCount(n: Int) = "$n ${if (n == 1) "knooppunt" else "knooppunten"
 @Composable
 private fun RouteMenu(
     hasNodes: Boolean,
+    offlineState: OfflineState,
     routeName: String,
+    onEdit: () -> Unit,
     onSaveGpx: () -> Unit,
     onShareGpx: () -> Unit,
+    onDownloadMap: () -> Unit,
+    onDeleteMap: () -> Unit,
     onDelete: () -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -285,6 +322,12 @@ private fun RouteMenu(
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
+                text = { Text("Bewerken") },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_edit), contentDescription = null) },
+                onClick = { open = false; onEdit() },
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
                 text = { Text("Opslaan als GPX") },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_download), contentDescription = null) },
                 enabled = hasNodes,
@@ -296,6 +339,35 @@ private fun RouteMenu(
                 enabled = hasNodes,
                 onClick = { open = false; onShareGpx() },
             )
+            HorizontalDivider()
+            when (offlineState) {
+                OfflineState.NONE -> DropdownMenuItem(
+                    text = { Text("Kaart downloaden") },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_map), contentDescription = null) },
+                    enabled = hasNodes,
+                    onClick = { open = false; onDownloadMap() },
+                )
+                OfflineState.DOWNLOADING -> DropdownMenuItem(
+                    text = { Text("Kaartdownload stoppen") },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_close), contentDescription = null) },
+                    onClick = { open = false; onDeleteMap() },
+                )
+                OfflineState.READY, OfflineState.OUTDATED -> {
+                    if (offlineState == OfflineState.OUTDATED) {
+                        DropdownMenuItem(
+                            text = { Text("Kaart bijwerken") },
+                            leadingIcon = { Icon(painterResource(R.drawable.ic_sync), contentDescription = null) },
+                            enabled = hasNodes,
+                            onClick = { open = false; onDownloadMap() },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Offline kaart verwijderen") },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_map), contentDescription = null) },
+                        onClick = { open = false; onDeleteMap() },
+                    )
+                }
+            }
             HorizontalDivider()
             DropdownMenuItem(
                 text = { Text("Verwijderen", color = MaterialTheme.colorScheme.error) },

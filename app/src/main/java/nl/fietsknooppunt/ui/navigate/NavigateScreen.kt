@@ -50,15 +50,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +79,7 @@ import nl.fietsknooppunt.navigation.formatDistance
 import nl.fietsknooppunt.navigation.formatSpeed
 import nl.fietsknooppunt.ui.edit.LOCATION_PERMISSIONS
 import nl.fietsknooppunt.ui.edit.hasLocationPermission
+import nl.fietsknooppunt.ui.map.MapCompass
 import nl.fietsknooppunt.ui.theme.Orange
 
 /** Waarom er (nog) geen positie is. */
@@ -98,7 +96,7 @@ fun NavigateScreen(viewModel: NavigateViewModel, keepScreenOn: Boolean, onClose:
     val context = LocalContext.current
     var permitted by remember { mutableStateOf(hasLocationPermission(context)) }
     var askedOnce by remember { mutableStateOf(false) }
-    var headingUp by remember { mutableStateOf(true) }
+    var rotation by remember { mutableStateOf(MapRotation.HEADING_UP) }
     var follow by remember { mutableStateOf(true) }
     var mapOrientation by remember { mutableFloatStateOf(0f) }
 
@@ -163,18 +161,22 @@ fun NavigateScreen(viewModel: NavigateViewModel, keepScreenOn: Boolean, onClose:
                 NavigationMap(
                     track = track,
                     ui = ui,
-                    headingUp = headingUp,
+                    rotation = rotation,
                     follow = follow,
                     onUserDrag = { follow = false },
+                    onUserRotate = { rotation = MapRotation.FREE },
                     onOrientation = { mapOrientation = it },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
             if (track != null) {
-                Compass(
+                // Tikken: noord boven; nog eens: weer rijrichting boven. Zelf gedraaid gaat eerst naar noord.
+                MapCompass(
                     orientation = mapOrientation,
-                    headingUp = headingUp,
-                    onClick = { headingUp = !headingUp },
+                    label = if (rotation == MapRotation.NORTH_UP) "Kaart in rijrichting" else "Kaart met noord boven",
+                    onClick = {
+                        rotation = if (rotation == MapRotation.NORTH_UP) MapRotation.HEADING_UP else MapRotation.NORTH_UP
+                    },
                     modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
                 )
             }
@@ -454,32 +456,6 @@ private fun DirectionBadge(
                 close()
             }
             drawPath(arrow, arrowColor)
-        }
-    }
-}
-
-/** Kompasnaald die naar het noorden wijst; tikken wisselt tussen rijrichting boven en noord boven. */
-@Composable
-private fun Compass(orientation: Float, headingUp: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val label = if (headingUp) "Kaart met noord boven" else "Kaart in rijrichting"
-    SmallFloatingActionButton(
-        onClick = onClick,
-        modifier = modifier.semantics { contentDescription = label; role = Role.Button },
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
-        val grey = MaterialTheme.colorScheme.outline
-        Canvas(Modifier.size(24.dp).rotate(orientation)) {
-            val w = size.width
-            val h = size.height
-            val north = Path().apply {
-                moveTo(w / 2, 0f); lineTo(w * 0.72f, h / 2); lineTo(w * 0.28f, h / 2); close()
-            }
-            val south = Path().apply {
-                moveTo(w / 2, h); lineTo(w * 0.72f, h / 2); lineTo(w * 0.28f, h / 2); close()
-            }
-            drawPath(north, Color(0xFFD93025))
-            drawPath(south, grey)
-            drawCircle(Color.White, radius = w * 0.07f, center = Offset(w / 2, h / 2))
         }
     }
 }
