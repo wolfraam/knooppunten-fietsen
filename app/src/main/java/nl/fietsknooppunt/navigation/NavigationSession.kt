@@ -99,19 +99,6 @@ class NavigationSession(
         if (_state.value.routeId != null) _state.update { it.copy(locationStatus = status) }
     }
 
-    /** Rit pauzeren: de tijd en afstand tellen niet mee, zodat het gemiddelde niet daalt. */
-    fun pause() {
-        if (_state.value.routeId == null) return
-        meter.pause(clock())
-        _state.update { it.copy(trip = meter.stats(clock())) }
-    }
-
-    fun resume() {
-        if (_state.value.routeId == null) return
-        meter.resume(clock())
-        _state.update { it.copy(trip = meter.stats(clock())) }
-    }
-
     /**
      * Nieuwe positie; [gpsBearing] is de koers van het toestel als het beweegt, [speed] de
      * snelheid van het toestel in m/s als die bekend is.
@@ -143,7 +130,7 @@ class NavigationSession(
                 else -> routeHeading ?: gpsBearing
             } ?: old.heading
             val arrived = old.arrived || (info.next == null && p.onRoute)
-            if (arrived) meter.finish(now)
+            if (arrived) meter.finish()
             old.copy(
                 position = fix,
                 along = along,
@@ -157,7 +144,7 @@ class NavigationSession(
                 info = info,
                 arrived = arrived,
                 ridden = if (old.arrived) old.ridden else p.startAlong?.let { (along - it).coerceAtLeast(0.0) } ?: 0.0,
-                trip = meter.stats(now),
+                trip = meter.stats(),
             )
         }
     }

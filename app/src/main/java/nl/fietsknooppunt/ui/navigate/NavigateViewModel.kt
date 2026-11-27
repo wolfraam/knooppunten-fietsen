@@ -21,9 +21,5 @@ class NavigateViewModel(private val routeId: Long, private val session: Navigati
 
     fun stop() = session.stop(routeId)
 
-    fun pause() = session.pause()
-
-    fun resume() = session.resume()
-
     override fun onCleared() = session.stop(routeId)
 }

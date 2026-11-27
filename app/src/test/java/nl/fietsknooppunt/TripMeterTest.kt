@@ -18,43 +18,40 @@ class TripMeterTest {
         val m = TripMeter()
         // 100 m per 20 s = 5 m/s (18 km/u).
         for (i in 0..10) m.onFix(fix(i), 5f, i * 20_000L)
-        val s = m.stats(200_000L)
+        val s = m.stats()
         assertEquals(1_000.0, s.distance, 5.0)
         assertEquals(5.0, s.averageSpeed!!, 0.05)
         assertEquals(5.0, s.speed!!, 0.0)
     }
 
     @Test
-    fun standingStillAddsNoDistanceButCountsTime() {
+    fun standingStillAddsNoDistanceAndNoTime() {
         val m = TripMeter()
         m.onFix(fix(0), 5f, 0L)
         m.onFix(fix(1), 5f, 20_000L)
-        // Bij het stoplicht: gps zwerft een paar meter, snelheid nul.
-        m.onFix(Fix(52.00003, 5.0 + step), 0f, 40_000L)
-        m.onFix(Fix(51.99997, 5.0 + step), 0f, 60_000L)
-        val s = m.stats(60_000L)
-        assertEquals(100.0, s.distance, 1.0)
-        assertEquals(100.0 / 60.0, s.averageSpeed!!, 0.01)
+        m.onFix(fix(2), 5f, 40_000L)
+        // Tien minuten bij het stoplicht/terras: gps zwerft een paar meter, snelheid nul.
+        m.onFix(Fix(52.00003, 5.0 + 2 * step), 0f, 340_000L)
+        m.onFix(Fix(51.99997, 5.0 + 2 * step), 0f, 640_000L)
+        val stopped = m.stats()
+        assertEquals(200.0, stopped.distance, 2.0)
+        assertEquals(5.0, stopped.averageSpeed!!, 0.05)
+        assertEquals(0.0, stopped.speed!!, 0.0)
+        // Weer verder: alleen de rijtijd telt.
+        m.onFix(fix(3), 5f, 660_000L)
+        m.onFix(fix(4), 5f, 680_000L)
+        val after = m.stats()
+        assertEquals(400.0, after.distance, 4.0)
+        assertEquals(5.0, after.averageSpeed!!, 0.1)
     }
 
     @Test
-    fun pauseKeepsAverageAndIgnoresMovementMeanwhile() {
+    fun inaccurateFixesKeepTheirTimeForTheNextDistance() {
         val m = TripMeter()
-        for (i in 0..5) m.onFix(fix(i), 5f, i * 20_000L)
-        val before = m.stats(100_000L)
-        m.pause(100_000L)
-        // Tien minuten pauze, en intussen 1 km verplaatst (lopend, auto): telt niet mee.
-        m.onFix(fix(15), 5f, 400_000L)
-        val paused = m.stats(700_000L)
-        assertTrue(paused.paused)
-        assertEquals(before.distance, paused.distance, 0.0)
-        assertEquals(before.averageSpeed!!, paused.averageSpeed!!, 1e-9)
-        m.resume(700_000L)
-        m.onFix(fix(15), 5f, 700_000L)
-        m.onFix(fix(16), 5f, 720_000L)
-        val after = m.stats(720_000L)
-        assertEquals(600.0, after.distance, 5.0)
-        assertEquals(5.0, after.averageSpeed!!, 0.05)
+        m.onFix(fix(0), 5f, 0L)
+        m.onFix(fix(1, accuracy = 120.0), 5f, 20_000L)
+        m.onFix(fix(2), 5f, 40_000L)
+        assertEquals(5.0, m.stats().averageSpeed!!, 0.05)
     }
 
     @Test
@@ -62,11 +59,11 @@ class TripMeterTest {
         val m = TripMeter()
         m.onFix(fix(0), 5f, 0L)
         m.onFix(fix(1), 5f, 10_000L)
-        assertNull(m.stats(10_000L).averageSpeed)
+        assertNull(m.stats().averageSpeed)
         m.onFix(fix(2), 5f, 40_000L)
-        m.finish(40_000L)
+        m.finish()
         m.onFix(fix(5), 5f, 100_000L)
-        val s = m.stats(500_000L)
+        val s = m.stats()
         assertTrue(s.finished)
         assertEquals(200.0, s.distance, 2.0)
         assertEquals(5.0, s.averageSpeed!!, 0.05)
@@ -77,7 +74,7 @@ class TripMeterTest {
         val m = TripMeter()
         m.onFix(fix(0), 5f, 0L)
         m.onFix(fix(3, accuracy = 120.0), 5f, 20_000L)
-        assertEquals(0.0, m.stats(20_000L).distance, 0.0)
+        assertEquals(0.0, m.stats().distance, 0.0)
     }
 
     @Test

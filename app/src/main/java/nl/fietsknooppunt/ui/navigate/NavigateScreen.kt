@@ -28,10 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
@@ -192,7 +190,7 @@ fun NavigateScreen(viewModel: NavigateViewModel, keepScreenOn: Boolean, onClose:
             }
         }
         // Stoppen stopt de navigatie; het scherm sluit dan vanzelf (zie hierboven).
-        BottomPanel(ui, onClose = viewModel::stop, onPause = viewModel::pause, onResume = viewModel::resume)
+        BottomPanel(ui, onClose = viewModel::stop)
     }
 }
 
@@ -355,12 +353,12 @@ private fun NodeBadge(ref: String, size: Dp, fontSize: TextUnit, fill: Color, te
 }
 
 @Composable
-private fun BottomPanel(ui: NavigateUiState, onClose: () -> Unit, onPause: () -> Unit, onResume: () -> Unit) {
+private fun BottomPanel(ui: NavigateUiState, onClose: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
             // Ritgegevens vanaf de eerste positie.
             if (ui.position != null) {
-                TripRow(ui.trip, onPause, onResume)
+                TripRow(ui.trip)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
             Row(
@@ -392,35 +390,20 @@ private fun BottomPanel(ui: NavigateUiState, onClose: () -> Unit, onPause: () ->
     }
 }
 
-/** Afgelegd, snelheid nu en gemiddeld, met een knop om de rit te pauzeren. */
+/** Afgelegd, snelheid nu en gemiddeld (stilstand telt niet mee). */
 @Composable
-private fun TripRow(trip: TripStats, onPause: () -> Unit, onResume: () -> Unit) {
+private fun TripRow(trip: TripStats) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TripValue("Afgelegd", formatDistance(trip.distance), Modifier.weight(1f))
         TripValue(
             "Snelheid",
-            when {
-                trip.paused -> "pauze"
-                trip.finished -> "–"
-                else -> trip.speed?.let { formatSpeed(it) } ?: "–"
-            },
+            if (trip.finished) "–" else trip.speed?.let { formatSpeed(it) } ?: "–",
             Modifier.weight(1f),
         )
         TripValue("Gemiddeld", trip.averageSpeed?.let { formatSpeed(it, decimals = 1) } ?: "–", Modifier.weight(1f))
-        if (!trip.finished) {
-            if (trip.paused) {
-                FilledTonalIconButton(onClick = onResume) {
-                    Icon(painterResource(R.drawable.ic_play), contentDescription = "Rit hervatten")
-                }
-            } else {
-                IconButton(onClick = onPause) {
-                    Icon(painterResource(R.drawable.ic_pause), contentDescription = "Rit pauzeren")
-                }
-            }
-        }
     }
 }
 
