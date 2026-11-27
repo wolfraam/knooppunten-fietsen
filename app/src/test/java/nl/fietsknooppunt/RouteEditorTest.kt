@@ -179,4 +179,43 @@ class RouteEditorTest {
         // Routes van vóór de migratie: alles zelfgekozen.
         assertEquals(listOf(RoutePoint(1), RoutePoint(2)), Route(name = "x", nodeIds = listOf(1, 2)).points())
     }
+
+    @Test
+    fun insertAfterSkipsAutomaticPoints() {
+        // 10 [20 30 40] 50 60: tussenvoegen na 10 zet de plek vóór 50, met 10 en 50 als buren.
+        val start = added(RouteEditor.add(tenToFifty(), 60))
+        val s = RouteEditor.insertAfter(start, 0)
+        assertTrue(s.inserting)
+        assertEquals(4, s.insertAt)
+        assertEquals(10L, s.anchorBefore)
+        assertEquals(50L, s.anchorAfter)
+        assertEquals(0, s.anchorBeforeIndex)
+        assertEquals(4, s.anchorAfterIndex)
+    }
+
+    @Test
+    fun insertAfterLastPointMeansAppend() {
+        val s = RouteEditor.insertAfter(tenToFifty(), 4)
+        assertFalse(s.inserting)
+        assertEquals(50L, s.anchorBefore)
+        assertNull(s.anchorAfter)
+    }
+
+    @Test
+    fun insertAtStartAndBackToEnd() {
+        val s = RouteEditor.insertAtStart(tenToFifty())
+        assertTrue(s.inserting)
+        assertNull(s.anchorBefore)
+        assertEquals(10L, s.anchorAfter)
+        val t = RouteEditor.appendAtEnd(s)
+        assertFalse(t.inserting)
+        assertEquals(50L, t.anchorBefore)
+    }
+
+    @Test
+    fun insertAfterThenAddReplacesStretchAndReturnsToEnd() {
+        val s = added(RouteEditor.add(RouteEditor.insertAfter(tenToFifty(), 0), 35, router))
+        assertEquals(listOf(10L, 20L, 30L, 35L, 45L, 50L), s.points)
+        assertFalse(s.inserting)
+    }
 }

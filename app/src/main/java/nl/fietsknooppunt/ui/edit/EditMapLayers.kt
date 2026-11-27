@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PointF
 import android.graphics.RectF
 import android.location.Location
 import nl.fietsknooppunt.data.Knooppunt
@@ -62,7 +61,8 @@ import kotlin.math.max
  * Lagen van het bewerkscherm boven op de vectorkaart: het knooppuntennetwerk rond het beeld, de
  * route, de invoegpositie, de speld van een gezochte plaats en de eigen locatie. De knooppunten
  * zelf zijn plaatjes die de app tekent (niet de lettertekens van de kaartserver), zodat de nummers
- * ook zonder internet verschijnen. [hitTest] zoekt uit wat er onder een tik ligt.
+ * ook zonder internet verschijnen. [hitTest] zoekt uit wat er onder een tik ligt (knooppunt of speld;
+ * de routelijn zelf is niet aan te tikken).
  */
 class EditMapLayers(
     private val style: Style,
@@ -74,8 +74,6 @@ class EditMapLayers(
     sealed interface Hit {
         data object Pin : Hit
         data class Node(val knooppunt: Knooppunt) : Hit
-        /** De routelijn: [position] is de invoegpositie tussen `route[position - 1]` en `route[position]`. */
-        data class Route(val position: Int, val at: LatLng) : Hit
     }
 
     /** Hoe de knooppunten en de route getekend worden; zie [KnooppuntMap]. */
@@ -84,10 +82,10 @@ class EditMapLayers(
         /** Routeknooppunten die alleen als automatisch tussenpunt voorkomen: lichter getekend. */
         val autoOnly: Set<Long> = emptySet(),
         val suggestions: Set<Long> = emptySet(),
-        /** Knooppunten vóór en na de invoegpositie: de gestippelde oranje lijn. */
+        /** Zelfgekozen knooppunten vóór en na de plek waar tussengevoegd wordt: de gestippelde oranje lijn. */
         val gap: Pair<Long, Long>? = null,
-        /** Het knooppunt vlak vóór de invoegpositie. */
-        val anchor: Long? = null,
+        /** Knooppunten waar het volgende knooppunt naast komt: oranje ring. */
+        val anchors: Set<Long> = emptySet(),
     )
 
     private val netSource = GeoJsonSource(NET)
@@ -263,7 +261,7 @@ class EditMapLayers(
         updateNodes()
     }
 
-    /** Wat er ligt onder ([x], [y]) in schermpixels: eerst de speld, dan een knooppunt, dan de routelijn. */
+    /** Wat er ligt onder ([x], [y]) in schermpixels: eerst de speld, dan een knooppunt. */
     fun hitTest(projection: Projection, x: Float, y: Float): Hit? {
         place?.let { p ->
             val tip = projection.toScreenLocation(LatLng(p.lat, p.lon))
@@ -280,18 +278,7 @@ class EditMapLayers(
             val d = sq(p.x - x) + sq(p.y - y)
             if (d <= bestDist) { bestDist = d; best = k }
         }
-        best?.let { return Hit.Node(it) }
-
-        // Geen knooppunt geraakt: misschien de routelijn, om daar de invoegpositie te zetten.
-        val route = marks.route
-        if (route.size < 2) return null
-        val segments = (1 until route.size).map { i ->
-            val a = network[route[i - 1]]
-            val b = network[route[i]]
-            if (a == null || b == null) null else screenLine(projection, trace(a, b))
-        }
-        val segment = RouteHitTest.nearestSegment(x, y, segments, dp(16f)) ?: return null
-        return Hit.Route(segment + 1, projection.fromScreenLocation(PointF(x, y)))
+        return best?.let { Hit.Node(it) }
     }
 
     /** Knooppunten op de kaart: die van het geladen netwerk (alleen ingezoomd) plus altijd die van de route. */
@@ -316,7 +303,7 @@ class EditMapLayers(
                 else -> WHITE
             }
             val border = when {
-                k.id == m.anchor -> ORANGE
+                k.id in m.anchors -> ORANGE
                 inRoute || k.id in m.suggestions -> GREEN
                 else -> NODE_BORDER
             }
@@ -329,14 +316,14 @@ class EditMapLayers(
                 addNumberProperty(
                     SORT,
                     when {
-                        k.id == m.anchor -> 3
+                        k.id in m.anchors -> 3
                         inRoute -> 2
                         k.id in m.suggestions -> 1
                         else -> 0
                     },
                 )
                 when {
-                    k.id == m.anchor -> addStringProperty(RING, RING_ANCHOR)
+                    k.id in m.anchors -> addStringProperty(RING, RING_ANCHOR)
                     k.id in m.suggestions -> addStringProperty(RING, RING_SUGGESTION)
                 }
             }
@@ -364,16 +351,6 @@ class EditMapLayers(
         // Eerste en laatste punt van het pad zijn de knooppunten zelf; die komen exact uit from/to.
         for (i in 1..inner) out += Point.fromLngLat(pts!![2 * i + 1], pts[2 * i])
         out += Point.fromLngLat(to.lon, to.lat)
-        return out
-    }
-
-    private fun screenLine(projection: Projection, points: List<Point>): FloatArray {
-        val out = FloatArray(2 * points.size)
-        points.forEachIndexed { i, p ->
-            val s = projection.toScreenLocation(LatLng(p.latitude(), p.longitude()))
-            out[2 * i] = s.x
-            out[2 * i + 1] = s.y
-        }
         return out
     }
 

@@ -51,7 +51,6 @@ fun KnooppuntMap(
     network: KnooppuntNetwork,
     state: EditState,
     onTap: (Knooppunt) -> Unit,
-    onRouteTap: (position: Int) -> Unit,
     onZoomChanged: (Double) -> Unit,
     /** Midden van de kaart na elke verschuiving of zoom (voor de volgorde van zoekresultaten). */
     onCenterChanged: (lat: Double, lon: Double) -> Unit,
@@ -68,7 +67,6 @@ fun KnooppuntMap(
 ) {
     val context = LocalContext.current
     val currentOnTap by rememberUpdatedState(onTap)
-    val currentOnRouteTap by rememberUpdatedState(onRouteTap)
     val currentOnZoom by rememberUpdatedState(onZoomChanged)
     val currentOnCenter by rememberUpdatedState(onCenterChanged)
     val currentOnPinTap by rememberUpdatedState(onPinTap)
@@ -107,13 +105,6 @@ fun KnooppuntMap(
                 when (val hit = l.hitTest(m.projection, screen.x, screen.y)) {
                     EditMapLayers.Hit.Pin -> currentOnPinTap()
                     is EditMapLayers.Hit.Node -> currentOnTap(hit.knooppunt)
-                    is EditMapLayers.Hit.Route -> {
-                        currentOnRouteTap(hit.position)
-                        // Uitgezoomd zijn de knooppunten niet te zien; zoom in op de gekozen plek.
-                        if (m.cameraPosition.zoom < EditMapLayers.MIN_ZOOM_NETWORK) {
-                            m.animateCamera(CameraUpdateFactory.newLatLngZoom(hit.at, DETAIL_ZOOM))
-                        }
-                    }
                     null -> return@addOnMapClickListener false
                 }
                 true
@@ -226,14 +217,18 @@ fun KnooppuntMap(
     LaunchedEffect(layers, state) {
         val l = layers ?: return@LaunchedEffect
         val manual = state.route.filterNot { it.auto }.mapTo(HashSet()) { it.id }
-        val base = state.before ?: state.after
+        val before = state.anchorBefore
+        val after = state.anchorAfter
+        // Achteraan: ring om het laatste knooppunt. Tussenvoegen: ring om beide buren en een
+        // gestippelde lijn ertussen.
+        val base = before ?: after
         l.setMarks(
             EditMapLayers.Marks(
                 route = state.points,
                 autoOnly = state.route.filter { it.auto && it.id !in manual }.mapTo(HashSet()) { it.id },
                 suggestions = base?.let { network.neighboursOf(it) }.orEmpty(),
-                gap = state.before?.let { b -> state.after?.let { a -> b to a } },
-                anchor = state.before,
+                gap = if (state.inserting && before != null && after != null) before to after else null,
+                anchors = if (state.inserting) setOfNotNull(before, after) else setOfNotNull(before),
             ),
         )
     }

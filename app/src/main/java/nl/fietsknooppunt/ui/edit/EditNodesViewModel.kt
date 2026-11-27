@@ -71,11 +71,14 @@ class EditNodesViewModel(
     fun refOf(id: Long): String = _state.value.network?.get(id)?.ref ?: "?"
 
     fun onKnooppuntTapped(k: Knooppunt) {
-        when (val result = RouteEditor.add(_state.value.edit, k.id, router)) {
+        val edit = _state.value.edit
+        val place = if (edit.inserting) insertPlace(edit) else null
+        when (val result = RouteEditor.add(edit, k.id, router)) {
             is AddResult.Added -> {
                 apply(result.state)
                 val message = when {
                     result.unreachable -> "Geen verbinding over het netwerk naar ${k.ref}"
+                    place != null -> "${k.ref} ingevoegd $place"
                     result.filled == 1 -> "1 tussenliggend knooppunt ingevuld"
                     result.filled > 1 -> "${result.filled} tussenliggende knooppunten ingevuld"
                     else -> null
@@ -83,6 +86,18 @@ class EditNodesViewModel(
                 if (message != null) _state.update { it.copy(message = message) }
             }
             AddResult.SameAsNeighbour -> _state.update { it.copy(message = "Knooppunt ${k.ref} staat al direct voor of na deze plek") }
+        }
+    }
+
+    /** Waar tussengevoegd wordt, als tekst: "tussen 12 en 45" of "vóór 12". */
+    fun insertPlace(edit: EditState): String {
+        val before = edit.anchorBefore
+        val after = edit.anchorAfter
+        return when {
+            before != null && after != null -> "tussen ${refOf(before)} en ${refOf(after)}"
+            after != null -> "vóór ${refOf(after)}"
+            before != null -> "na ${refOf(before)}"
+            else -> "als eerste"
         }
     }
 
@@ -99,7 +114,12 @@ class EditNodesViewModel(
         if (message != null) _state.update { it.copy(message = message) }
     }
 
-    fun setInsertPosition(index: Int) = _state.update { it.copy(edit = RouteEditor.setInsertPosition(it.edit, index)) }
+    /** Tussenvoegen na het zelfgekozen punt op [index]. */
+    fun insertAfter(index: Int) = _state.update { it.copy(edit = RouteEditor.insertAfter(it.edit, index)) }
+
+    fun insertAtStart() = _state.update { it.copy(edit = RouteEditor.insertAtStart(it.edit)) }
+
+    fun cancelInsert() = _state.update { it.copy(edit = RouteEditor.appendAtEnd(it.edit)) }
 
     fun undo() = apply(RouteEditor.undo(_state.value.edit))
 

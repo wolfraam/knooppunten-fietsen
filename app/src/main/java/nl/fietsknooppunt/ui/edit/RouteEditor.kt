@@ -18,8 +18,11 @@ fun interface Router {
  * zelfgekozen punten; bij elke wijziging wordt alleen het stuk tussen de twee
  * omliggende zelfgekozen punten opnieuw berekend.
  *
+ * Een nieuw knooppunt komt standaard achteraan. Tussenvoegen is een aparte, tijdelijke keuze
+ * ([RouteEditor.insertAfter], [RouteEditor.insertAtStart]); na één knooppunt gaat het weer achteraan verder.
+ *
  * @param route de punten van de route, in volgorde.
- * @param insertAt waar het volgende knooppunt komt: index in [route], of `null` voor "aan het einde".
+ * @param insertAt waar het volgende knooppunt komt: index in [route], of `null` voor "achteraan".
  * @param history eerdere versies van [route], voor ongedaan maken.
  * @param lastAdded index van het laatst toegevoegde punt (om het even op te laten lichten).
  */
@@ -36,9 +39,25 @@ data class EditState(
     val position: Int get() = insertAt ?: points.size
     val canUndo: Boolean get() = history.isNotEmpty()
 
-    /** Het knooppunt vóór en na de invoegpositie, voor suggesties en de gestippelde lijn op de kaart. */
+    /** Het knooppunt direct vóór en na de invoegpositie (kan een automatisch punt zijn). */
     val before: Long? get() = points.getOrNull(position - 1)
     val after: Long? get() = points.getOrNull(position)
+
+    /** Er wordt tussengevoegd; anders komt een nieuw knooppunt achteraan. */
+    val inserting: Boolean get() = insertAt != null
+
+    /** Index van het zelfgekozen punt vóór de invoegpositie, of -1. */
+    val anchorBeforeIndex: Int get() = route.manualBefore(position)
+
+    /**
+     * Index van het eerste zelfgekozen punt vanaf de invoegpositie, of de lengte van de route.
+     * De automatische punten tussen [anchorBeforeIndex] en deze index worden bij invoegen opnieuw berekend.
+     */
+    val anchorAfterIndex: Int get() = route.manualFrom(position)
+
+    /** De zelfgekozen punten waar het nieuwe knooppunt tussen komt. */
+    val anchorBefore: Long? get() = route.getOrNull(anchorBeforeIndex)?.id
+    val anchorAfter: Long? get() = route.getOrNull(anchorAfterIndex)?.id
 }
 
 sealed interface AddResult {
@@ -138,7 +157,17 @@ object RouteEditor {
         )
     }
 
-    /** Zet de invoegpositie; [index] gelijk aan de lengte betekent "aan het einde". */
+    /** Tussenvoegen direct na het zelfgekozen punt op [index] (en de automatische punten erna). */
+    fun insertAfter(state: EditState, index: Int): EditState =
+        setInsertPosition(state, state.route.manualFrom(index + 1))
+
+    /** Tussenvoegen vóór het begin van de route. */
+    fun insertAtStart(state: EditState): EditState = setInsertPosition(state, 0)
+
+    /** Stopt met tussenvoegen: het volgende knooppunt komt weer achteraan. */
+    fun appendAtEnd(state: EditState): EditState = setInsertPosition(state, state.points.size)
+
+    /** Zet de invoegpositie; [index] gelijk aan de lengte betekent "achteraan". */
     fun setInsertPosition(state: EditState, index: Int): EditState {
         val clamped = index.coerceIn(0, state.points.size)
         return state.copy(insertAt = if (clamped == state.points.size) null else clamped, lastAdded = null)
@@ -156,19 +185,19 @@ object RouteEditor {
         return if (r.size <= 2) emptyList() else r.subList(1, r.size - 1).map { RoutePoint(it, auto = true) }
     }
 
-    /** Index van het laatste zelfgekozen punt vóór [index], of -1. */
-    private fun List<RoutePoint>.manualBefore(index: Int): Int {
-        var i = index - 1
-        while (i >= 0 && this[i].auto) i--
-        return i
-    }
-
-    /** Index van het eerste zelfgekozen punt vanaf [index], of de lengte van de lijst. */
-    private fun List<RoutePoint>.manualFrom(index: Int): Int {
-        var i = index
-        while (i < size && this[i].auto) i++
-        return i
-    }
-
     private fun EditState.pushHistory(): List<List<RoutePoint>> = (history + listOf(route)).takeLast(MAX_HISTORY)
+}
+
+/** Index van het laatste zelfgekozen punt vóór [index], of -1. */
+internal fun List<RoutePoint>.manualBefore(index: Int): Int {
+    var i = index - 1
+    while (i >= 0 && this[i].auto) i--
+    return i
+}
+
+/** Index van het eerste zelfgekozen punt vanaf [index], of de lengte van de lijst. */
+internal fun List<RoutePoint>.manualFrom(index: Int): Int {
+    var i = index
+    while (i < size && this[i].auto) i++
+    return i
 }
