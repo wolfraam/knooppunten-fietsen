@@ -556,14 +556,20 @@ private fun Timeline(
     val last = rows.indexOfLast { it !is TimelineRow.BeforeStart }
     val listState = rememberLazyListState()
     val slotIndex = rows.indexOfFirst { it is TimelineRow.Slot }
+    // Net tussengevoegd (niet achteraan): dat punt in beeld houden, niet de plek onderaan.
+    val insertedRow = state.lastAdded
+        ?.takeIf { it < state.route.lastIndex }
+        ?.let { i -> rows.indexOfFirst { it is TimelineRow.Point && it.index == i } }
+        ?.takeIf { it >= 0 }
+    val target = insertedRow ?: slotIndex
 
-    // Houd de plek van het volgende knooppunt in beeld.
-    LaunchedEffect(slotIndex, state.points.size) {
-        if (slotIndex < 0) return@LaunchedEffect
+    // Houd de plek van het volgende knooppunt (of het net tussengevoegde punt) in beeld.
+    LaunchedEffect(target, state.points.size) {
+        if (target < 0) return@LaunchedEffect
         val visible = listState.layoutInfo.visibleItemsInfo
         val viewportEnd = listState.layoutInfo.viewportEndOffset
-        if (visible.none { it.index == slotIndex && it.offset >= 0 && it.offset + it.size <= viewportEnd }) {
-            listState.animateScrollToItem((slotIndex - 2).coerceAtLeast(0))
+        if (visible.none { it.index == target && it.offset >= 0 && it.offset + it.size <= viewportEnd }) {
+            listState.animateScrollToItem((target - 2).coerceAtLeast(0))
         }
     }
 
