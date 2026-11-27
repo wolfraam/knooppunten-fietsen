@@ -47,6 +47,7 @@ import org.maplibre.android.style.layers.PropertyFactory.textField
 import org.maplibre.android.style.layers.PropertyFactory.textFont
 import org.maplibre.android.style.layers.PropertyFactory.textIgnorePlacement
 import org.maplibre.android.style.layers.PropertyFactory.textSize
+import org.maplibre.android.style.layers.PropertyFactory.visibility
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
@@ -83,6 +84,8 @@ class NavigationLayers(
     private var routeDrawn = false
     private var drawnAlong: Double? = null
     private var drawnNodes: Pair<Boolean, Int?>? = null
+    private var directionShown: Boolean? = null
+    private val directionLayer: SymbolLayer
 
     init {
         style.addSource(routeSource)
@@ -102,16 +105,16 @@ class NavigationLayers(
         style.addLayer(routeLine("route-todo-rand", WHITE, 10f).withFilter(todo))
         style.addLayer(routeLine("route-todo", GREEN, 6f).withFilter(todo))
         // Pijltjes op de lijn in de richting van de route: zo zie je ook op de kaart welke kant je op moet.
-        style.addLayer(
-            SymbolLayer("route-richting", DIRECTION).withProperties(
+        // Alleen nodig als je er niet al goed op rijdt; zie [update].
+        directionLayer = SymbolLayer("route-richting", DIRECTION).withProperties(
                 symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
                 symbolSpacing(CHEVRON_SPACING_DP),
                 iconImage(CHEVRON),
                 iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
                 iconAllowOverlap(true),
                 iconIgnorePlacement(true),
-            ),
-        )
+            )
+        style.addLayer(directionLayer)
 
         // Naast de route: stippellijn hemelsbreed naar het terugkeerpunt, met een stip op de route.
         style.addLayer(
@@ -166,7 +169,7 @@ class NavigationLayers(
                 iconIgnorePlacement(true),
             ),
         )
-        update(along = null, position = null, heading = null, next = null, rejoin = null)
+        update(along = null, position = null, heading = null, next = null, rejoin = null, showDirection = true)
     }
 
     private fun routeLine(id: String, color: Int, width: Float) = LineLayer(id, ROUTE).withProperties(
@@ -201,9 +204,14 @@ class NavigationLayers(
     /**
      * Werkt de lagen bij. [along] is de afstand langs het traject (null zolang er geen positie is),
      * [heading] de rijrichting vanaf noord (null: stip in plaats van pijl), [next] het volgende knooppunt,
-     * [rejoin] het terugkeerpunt als je naast de route zit.
+     * [rejoin] het terugkeerpunt als je naast de route zit. [showDirection]: de richtingspijltjes op de
+     * route tonen (niet nodig als je al de goede kant op over de route rijdt).
      */
-    fun update(along: Double?, position: Fix?, heading: Float?, next: Int?, rejoin: Rejoin?) {
+    fun update(along: Double?, position: Fix?, heading: Float?, next: Int?, rejoin: Rejoin?, showDirection: Boolean) {
+        if (showDirection != directionShown) {
+            directionLayer.setProperties(visibility(if (showDirection) Property.VISIBLE else Property.NONE))
+            directionShown = showDirection
+        }
         val last = drawnAlong
         val routeChanged = !routeDrawn || (along == null) != (last == null) ||
             (along != null && last != null && abs(along - last) >= ROUTE_STEP_M)

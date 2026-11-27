@@ -177,8 +177,10 @@ fun NavigationMap(
         m.animateCamera(CameraUpdateFactory.newCameraPosition(camera), ANIMATION_MS)
     }
 
-    LaunchedEffect(layers, ui.along, ui.position, ui.heading, ui.info?.next, ui.rejoin) {
-        layers?.update(ui.along, ui.position, ui.heading, ui.info?.next, ui.rejoin)
+    // Richtingspijltjes alleen als je (nog) niet de goede kant op over de route rijdt.
+    val showDirection = !ui.onRoute || ui.wrongWay
+    LaunchedEffect(layers, ui.along, ui.position, ui.heading, ui.info?.next, ui.rejoin, showDirection) {
+        layers?.update(ui.along, ui.position, ui.heading, ui.info?.next, ui.rejoin, showDirection)
     }
 
     Box(modifier) {
