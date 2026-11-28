@@ -115,7 +115,7 @@ import nl.fietsknooppunt.navigation.formatSpeed
 import nl.fietsknooppunt.ui.edit.LOCATION_PERMISSIONS
 import nl.fietsknooppunt.ui.edit.hasLocationPermission
 import nl.fietsknooppunt.ui.map.MapCompass
-import nl.fietsknooppunt.ui.theme.NextNode
+import nl.fietsknooppunt.ui.theme.Green
 import nl.fietsknooppunt.ui.theme.Orange
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
@@ -459,10 +459,18 @@ private fun PanelMessage(text: String, color: Color) {
 }
 
 @Composable
-private fun NodeBadge(ref: String, size: Dp, fontSize: TextUnit, fill: Color, textColor: Color, border: Color? = null) {
+private fun NodeBadge(
+    ref: String,
+    size: Dp,
+    fontSize: TextUnit,
+    fill: Color,
+    textColor: Color,
+    border: Color? = null,
+    borderWidth: Dp = 2.dp,
+) {
     Box(
         Modifier.size(size).background(fill, CircleShape)
-            .then(if (border != null) Modifier.border(2.dp, border, CircleShape) else Modifier),
+            .then(if (border != null) Modifier.border(borderWidth, border, CircleShape) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Text(ref, color = textColor, fontSize = fontSize, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -662,7 +670,7 @@ private fun closeLabel(ui: NavigateUiState) = if (ui.arrived || ui.track == null
 private fun currentSpeed(trip: TripStats) = if (trip.finished) "–" else trip.speed?.let { formatSpeed(it) } ?: "–"
 
 /**
- * De knooppunten rond waar je bent op een rij: hooguit twee gehad (grijs), het volgende (paars,
+ * De knooppunten rond waar je bent op een rij: hooguit twee gehad (grijs), het volgende (wit bordje met groene rand,
  * zoals op de kaart) en wat er daarna komt (groen); past niet alles, dan eindigt de rij met "+N".
  */
 @Composable
@@ -706,10 +714,10 @@ private fun NodeStrip(track: RouteTrack, next: Int) {
                 when {
                     i < next -> NodeBadge(nodes[i].ref, size = 28.dp, fontSize = 11.sp, fill = PASSED_GREY, textColor = Color.White)
                     i == next -> Box(
-                        Modifier.size(42.dp).background(NextNode.copy(alpha = 0.3f), CircleShape),
+                        Modifier.size(42.dp).background(Green.copy(alpha = 0.3f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        NodeBadge(nodes[i].ref, size = 36.dp, fontSize = 13.sp, fill = NextNode, textColor = Color.White, border = Color.White)
+                        NodeBadge(nodes[i].ref, size = 36.dp, fontSize = 13.sp, fill = Color.White, textColor = Green, border = Green, borderWidth = 3.dp)
                     }
                     else -> NodeBadge(nodes[i].ref, size = 28.dp, fontSize = 11.sp, fill = primary, textColor = onPrimary)
                 }

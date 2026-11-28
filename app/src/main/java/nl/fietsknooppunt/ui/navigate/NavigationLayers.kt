@@ -62,7 +62,7 @@ import kotlin.math.cos
 
 /**
  * Tekent tijdens het navigeren het traject (gereden deel grijs, de rest groen), de knooppunten
- * van de route (het volgende paars) en de eigen positie als pijl in de rijrichting, als lagen
+ * van de route (het volgende als knooppuntbordje: wit met groene rand en groen nummer) en de eigen positie als pijl in de rijrichting, als lagen
  * boven op de vectorkaart. Daaronder het overige knooppuntennetwerk, op elk zoomniveau zoals op het
  * bewerkscherm (zie [NetworkLayers]); de knooppunten daarvan wit met nummer vanaf
  * [NetworkLayers.MIN_ZOOM_NETWORK]. MapLibre houdt teksten vanzelf rechtop als de kaart meedraait.
@@ -173,7 +173,7 @@ class NavigationLayers(
                 .withFilter(eq(get(STATE), literal(NEXT)))
                 .withProperties(circleRadius(21f), circleColor(NEXT_NODE_GLOW)),
         )
-        addNodeLayers(NEXT, radius = 14f, color = NEXT_NODE, textSize = 13f)
+        addNodeLayers(NEXT, radius = 14f, color = WHITE, textSize = 13f, strokeColor = GREEN, strokeWidth = 3f, textColor = GREEN)
 
         // Nauwkeurigheidscirkel in meters: straal in pixels verdubbelt met elk zoomniveau.
         style.addLayer(
@@ -210,14 +210,22 @@ class NavigationLayers(
         lineJoin(Property.LINE_JOIN_ROUND),
     )
 
-    private fun addNodeLayers(state: String, radius: Float, color: Int, textSize: Float) {
+    private fun addNodeLayers(
+        state: String,
+        radius: Float,
+        color: Int,
+        textSize: Float,
+        strokeColor: Int = WHITE,
+        strokeWidth: Float = 2f,
+        textColor: Int = WHITE,
+    ) {
         val filter = eq(get(STATE), literal(state))
         style.addLayer(
             CircleLayer("knooppunt-$state", NODES).withFilter(filter).withProperties(
                 circleRadius(radius),
                 circleColor(color),
-                circleStrokeColor(WHITE),
-                circleStrokeWidth(2f),
+                circleStrokeColor(strokeColor),
+                circleStrokeWidth(strokeWidth),
             ),
         )
         style.addLayer(
@@ -225,7 +233,7 @@ class NavigationLayers(
                 textField(get(REF)),
                 textFont(arrayOf(PDOK_BOLD_FONT)),
                 textSize(textSize),
-                textColor(WHITE),
+                textColor(textColor),
                 textAllowOverlap(true),
                 textIgnorePlacement(true),
             ),
@@ -434,9 +442,8 @@ class NavigationLayers(
         const val GREY = 0xFF9AA59F.toInt()
         const val ORANGE = 0xFFC2410C.toInt()
         const val ORANGE_GLOW = 0x55C2410C
-        /** = Theme.NextNode */
-        const val NEXT_NODE = 0xFF6D28D9.toInt()
-        const val NEXT_NODE_GLOW = 0x556D28D9
+        /** Gloed rond het volgende knooppunt (wit bordje met groene rand). */
+        const val NEXT_NODE_GLOW = 0x551E7348
         const val BLUE = 0xFF1A73E8.toInt()
         const val WHITE = 0xFFFFFFFF.toInt()
         const val INK = 0xFF17211B.toInt()
