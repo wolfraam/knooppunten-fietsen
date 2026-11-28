@@ -24,11 +24,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -74,11 +77,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
@@ -721,44 +731,69 @@ private fun closeLabel(ui: NavigateUiState) = if (ui.arrived || ui.track == null
 private fun currentSpeed(trip: TripStats) = if (trip.finished) "–" else trip.speed?.let { formatSpeed(it) } ?: "–"
 
 /**
- * De knooppunten rond waar je bent op een rij: hooguit twee gehad (grijs), het volgende (wit bordje met groene rand,
- * zoals op de kaart) en wat er daarna komt (groen); past niet alles, dan eindigt de rij met "+N".
- * Tikken op een knooppunt laat het op de kaart zien ([onShow] met de index in de route); "+N" toont het eerste
- * knooppunt dat niet meer in de rij past.
+ * Alle knooppunten van de route op een rij: gehad (grijs), het volgende (wit bordje met groene rand, zoals op de
+ * kaart) en wat er daarna komt (groen). Past de rij niet, dan schuif je hem heen en weer; hij springt dan vanzelf
+ * zo dat het volgende knooppunt in beeld is, met hooguit twee gehad ervoor. Een vervaagde rand laat zien dat er
+ * aan die kant meer is. Tikken op een knooppunt laat het op de kaart zien ([onShow] met de index in de route).
  */
 @Composable
 private fun NodeStrip(track: RouteTrack, next: Int, onShow: (Int) -> Unit) {
     val nodes = track.knooppunten
-    val first = next - minOf(next, 2)
-    var last = minOf(nodes.lastIndex, first + STRIP_SLOTS - 1)
-    val more = if (last < nodes.lastIndex) {
-        last -= 1
-        nodes.lastIndex - last
-    } else 0
-    val slots = last - first + 1 + if (more > 0) 1 else 0
-    // Hoe ver de grijze lijn loopt: tot het volgende knooppunt.
-    val done = if (slots > 1) (next - first).toFloat() / (slots - 1) else 0f
+    val count = nodes.size
     val line = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
-    Box(Modifier.fillMaxWidth().height(STRIP_TOUCH)) {
-        Canvas(Modifier.matchParentSize()) {
-            // Midden van het eerste en laatste aantikvlak.
-            val inset = (STRIP_TOUCH / 2).toPx()
-            val y = size.height / 2
-            val stroke = 4.dp.toPx()
-            val end = size.width - inset
-            drawLine(line, Offset(inset, y), Offset(end, y), strokeWidth = stroke, cap = StrokeCap.Round)
-            if (done > 0f) {
-                drawLine(PASSED_GREY, Offset(inset, y), Offset(inset + (end - inset) * done, y), strokeWidth = stroke, cap = StrokeCap.Round)
-            }
+    BoxWithConstraints(Modifier.fillMaxWidth().height(STRIP_TOUCH)) {
+        // Past alles met genoeg ruimte ertussen, dan over de hele breedte verdeeld; anders vaste afstand en schuiven.
+        val spreadGap = if (count > 1) (maxWidth - STRIP_TOUCH * count) / (count - 1) else 0.dp
+        val gap = if (spreadGap >= STRIP_GAP) spreadGap else STRIP_GAP
+        val scroll = rememberScrollState()
+        val step = with(LocalDensity.current) { (STRIP_TOUCH + gap).toPx() }
+        var placed by remember { mutableStateOf(false) }
+        LaunchedEffect(next, step) {
+            val target = ((next - 2).coerceAtLeast(0) * step).roundToInt()
+            // De eerste keer meteen op zijn plek, daarna rustig meeschuiven.
+            if (placed) scroll.animateScrollTo(target) else scroll.scrollTo(target)
+            placed = true
         }
         Row(
-            Modifier.matchParentSize(),
-            horizontalArrangement = if (slots > 1) Arrangement.SpaceBetween else Arrangement.Start,
+            Modifier.fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val fade = STRIP_FADE.toPx()
+                    if (scroll.canScrollBackward) {
+                        drawRect(
+                            Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = 0f, endX = fade),
+                            size = Size(fade, size.height),
+                            blendMode = BlendMode.DstOut,
+                        )
+                    }
+                    if (scroll.canScrollForward) {
+                        drawRect(
+                            Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = size.width - fade, endX = size.width),
+                            topLeft = Offset(size.width - fade, 0f),
+                            size = Size(fade, size.height),
+                            blendMode = BlendMode.DstOut,
+                        )
+                    }
+                }
+                .horizontalScroll(scroll)
+                .drawBehind {
+                    // Van het midden van het eerste tot het laatste aantikvlak; grijs tot het volgende knooppunt.
+                    val inset = (STRIP_TOUCH / 2).toPx()
+                    val y = size.height / 2
+                    val stroke = 4.dp.toPx()
+                    val end = size.width - inset
+                    drawLine(line, Offset(inset, y), Offset(end, y), strokeWidth = stroke, cap = StrokeCap.Round)
+                    if (next > 0) {
+                        drawLine(PASSED_GREY, Offset(inset, y), Offset(inset + next * step, y), strokeWidth = stroke, cap = StrokeCap.Round)
+                    }
+                },
+            horizontalArrangement = Arrangement.spacedBy(gap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            for (i in first..last) {
+            for (i in nodes.indices) {
                 val ref = nodes[i].ref
                 val label = when {
                     i < next -> "Knooppunt $ref, gehad"
@@ -776,18 +811,6 @@ private fun NodeStrip(track: RouteTrack, next: Int, onShow: (Int) -> Unit) {
                         }
                         else -> NodeBadge(ref, size = 28.dp, fontSize = 11.sp, fill = primary, textColor = onPrimary)
                     }
-                }
-            }
-            if (more > 0) {
-                StripSlot("Nog $more knooppunten, toon knooppunt ${nodes[last + 1].ref}", onClick = { onShow(last + 1) }) {
-                    NodeBadge(
-                        "+$more",
-                        size = 28.dp,
-                        fontSize = 10.sp,
-                        fill = MaterialTheme.colorScheme.surface,
-                        textColor = primary,
-                        border = primary,
-                    )
                 }
             }
         }
@@ -828,8 +851,10 @@ private fun TripValue(label: String, value: String, modifier: Modifier = Modifie
 
 /** Grijs van gehad, zoals de gereden route en de gepasseerde knooppunten op de kaart. */
 private val PASSED_GREY = Color(0xFF9AA59F) // = NavigationLayers.GREY
-/** Zoveel vakjes in de rij knooppunten. */
-private const val STRIP_SLOTS = 6
+/** Kleinste ruimte tussen de aantikvlakken in de rij knooppunten; past het zo niet, dan schuift de rij. */
+private val STRIP_GAP = 12.dp
+/** Breedte van de vervaagde rand aan een kant van de rij waar nog meer knooppunten zijn. */
+private val STRIP_FADE = 28.dp
 /** Hoogte en breedte van het aantikvlak per knooppunt in de rij. */
 private val STRIP_TOUCH = 44.dp
 /** Zo ver slepen klapt het paneel bij loslaten in of uit. */
