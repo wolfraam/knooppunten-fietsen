@@ -4,10 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import nl.fietsknooppunt.data.KnooppuntNetwork
 import nl.fietsknooppunt.navigation.Fix
 import nl.fietsknooppunt.navigation.Rejoin
 import nl.fietsknooppunt.navigation.RouteTrack
+import nl.fietsknooppunt.ui.map.NetworkLayers
 import nl.fietsknooppunt.ui.map.PDOK_BOLD_FONT
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression.coalesce
 import org.maplibre.android.style.expressions.Expression.eq
@@ -60,14 +63,21 @@ import kotlin.math.cos
 /**
  * Tekent tijdens het navigeren het traject (gereden deel grijs, de rest groen), de knooppunten
  * van de route (het volgende oranje) en de eigen positie als pijl in de rijrichting, als lagen
- * boven op de vectorkaart. MapLibre houdt teksten vanzelf rechtop als de kaart meedraait.
+ * boven op de vectorkaart. Daaronder het overige knooppuntennetwerk, op elk zoomniveau zoals op het
+ * bewerkscherm (zie [NetworkLayers]); de knooppunten daarvan wit met nummer vanaf
+ * [NetworkLayers.MIN_ZOOM_NETWORK]. MapLibre houdt teksten vanzelf rechtop als de kaart meedraait.
  */
 class NavigationLayers(
     private val style: Style,
     private val track: RouteTrack,
+    network: KnooppuntNetwork,
     private val density: Float,
     private val densityDpi: Int,
 ) {
+    /** Overzicht en netwerk rond het beeld, onder alle andere lagen. */
+    private val background = NetworkLayers(style, network, "nav")
+    private val routeIds = track.knooppunten.mapTo(HashSet()) { it.id }
+    private val netNodeSource = GeoJsonSource(NET_NODES)
     private val routeSource = GeoJsonSource(ROUTE)
     private val nodeSource = GeoJsonSource(NODES)
     private val positionSource = GeoJsonSource(POSITION)
@@ -88,6 +98,7 @@ class NavigationLayers(
     private val directionLayer: SymbolLayer
 
     init {
+        style.addSource(netNodeSource)
         style.addSource(routeSource)
         style.addSource(nodeSource)
         style.addSource(positionSource)
@@ -115,6 +126,26 @@ class NavigationLayers(
                 iconIgnorePlacement(true),
             )
         style.addLayer(directionLayer)
+
+        // Knooppunten naast de route: wit, boven de routelijn maar onder de knooppunten van de route.
+        style.addLayer(
+            CircleLayer("netwerk-knooppunt", NET_NODES).withProperties(
+                circleRadius(12f),
+                circleColor(WHITE),
+                circleStrokeColor(NetworkLayers.NODE_BORDER),
+                circleStrokeWidth(2f),
+            ).apply { minZoom = NetworkLayers.MIN_ZOOM_NETWORK.toFloat() },
+        )
+        style.addLayer(
+            SymbolLayer("netwerk-knooppunt-nummer", NET_NODES).withProperties(
+                textField(get(REF)),
+                textFont(arrayOf(PDOK_BOLD_FONT)),
+                textSize(11f),
+                textColor(INK),
+                textAllowOverlap(true),
+                textIgnorePlacement(true),
+            ).apply { minZoom = NetworkLayers.MIN_ZOOM_NETWORK.toFloat() },
+        )
 
         // Naast de route: stippellijn hemelsbreed naar het terugkeerpunt, met een stip op de route.
         style.addLayer(
@@ -199,6 +230,15 @@ class NavigationLayers(
                 textIgnorePlacement(true),
             ),
         )
+    }
+
+    /** Laadt het netwerk rond het beeld als dat nodig is; zie [NetworkLayers.updateWindow]. */
+    fun updateWindow(view: LatLngBounds, zoom: Double) {
+        if (!background.updateWindow(view, zoom)) return
+        val features = background.windowNodes.filter { it.id !in routeIds }.map { k ->
+            Feature.fromGeometry(Point.fromLngLat(k.lon, k.lat)).apply { addStringProperty(REF, k.ref) }
+        }
+        netNodeSource.setGeoJson(FeatureCollection.fromFeatures(features))
     }
 
     /**
@@ -365,6 +405,7 @@ class NavigationLayers(
     private companion object {
         const val ROUTE = "nav-route"
         const val NODES = "nav-knooppunten"
+        const val NET_NODES = "nav-netwerk-knooppunten"
         const val POSITION = "nav-positie"
         const val REJOIN = "nav-terug"
         const val DIRECTION = "nav-richting-lijn"
@@ -395,6 +436,7 @@ class NavigationLayers(
         const val ORANGE_GLOW = 0x55C2410C
         const val BLUE = 0xFF1A73E8.toInt()
         const val WHITE = 0xFFFFFFFF.toInt()
+        const val INK = 0xFF17211B.toInt()
         const val ACCURACY = 0x221A73E8
     }
 }

@@ -1,5 +1,6 @@
 package nl.fietsknooppunt.ui.navigate
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -13,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.doOnLayout
+import nl.fietsknooppunt.data.KnooppuntNetwork
 import nl.fietsknooppunt.navigation.Fix
 import nl.fietsknooppunt.navigation.NavigateUiState
 import nl.fietsknooppunt.navigation.Rejoin
@@ -54,6 +56,8 @@ enum class MapRotation {
 @Composable
 fun NavigationMap(
     track: RouteTrack,
+    /** Voor de knooppunten naast de route; dezelfde zoomregels als op het bewerkscherm (zie [NavigationLayers]). */
+    network: KnooppuntNetwork,
     ui: NavigateUiState,
     rotation: MapRotation,
     follow: Boolean,
@@ -110,11 +114,23 @@ fun NavigationMap(
                 override fun onScale(detector: StandardScaleGestureDetector) = Unit
                 override fun onScaleEnd(detector: StandardScaleGestureDetector) { scaling[0] = false }
             })
-            // Hele graden: het kompas hoeft niet bij elk beeldje opnieuw getekend te worden.
-            m.addOnCameraMoveListener { currentOnOrientation(-Math.round(m.cameraPosition.bearing).toFloat()) }
+            // Netwerk rond het beeld bijladen. Bij het volgen staat de camera bijna nooit stil, dus ook
+            // tijdens het bewegen (hooguit eens per WINDOW_CHECK_MS; meestal hoeft er dan niets).
+            var windowCheckedAt = 0L
+            val updateWindow = {
+                windowCheckedAt = SystemClock.elapsedRealtime()
+                layers?.updateWindow(m.projection.visibleRegion.latLngBounds, m.cameraPosition.zoom)
+            }
+            m.addOnCameraMoveListener {
+                // Hele graden: het kompas hoeft niet bij elk beeldje opnieuw getekend te worden.
+                currentOnOrientation(-Math.round(m.cameraPosition.bearing).toFloat())
+                if (SystemClock.elapsedRealtime() - windowCheckedAt >= WINDOW_CHECK_MS) updateWindow()
+            }
+            m.addOnCameraIdleListener { updateWindow() }
             m.setStyle(Style.Builder().fromUri(PDOK_STYLE_URI)) { style ->
                 val metrics = context.resources.displayMetrics
-                layers = NavigationLayers(style, track, metrics.density, metrics.densityDpi)
+                layers = NavigationLayers(style, track, network, metrics.density, metrics.densityDpi)
+                updateWindow()
             }
             map = m
         }
@@ -223,6 +239,8 @@ private const val MIN_ZOOM = 6.0
 private const val MAX_ZOOM = 18.5
 private const val FOLLOW_ZOOM = 15.5
 private const val ANIMATION_MS = 800
+/** Tijdens het bewegen van de kaart hooguit zo vaak kijken of het netwerk rond het beeld bijgeladen moet worden. */
+private const val WINDOW_CHECK_MS = 500L
 /** Verder dan dit zoomt de kaart niet vanzelf uit om het terugkeerpunt te tonen. */
 private const val MIN_FIT_ZOOM = 12.0
 private const val FIT_MARGIN_DP = 40.0

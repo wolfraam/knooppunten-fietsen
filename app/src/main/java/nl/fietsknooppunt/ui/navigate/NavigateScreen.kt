@@ -168,9 +168,11 @@ fun NavigateScreen(viewModel: NavigateViewModel, keepScreenOn: Boolean, onClose:
         TopPanel(ui, status, mapOrientation, onRequestPermission = requestPermission)
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
             val track = ui.track
-            if (track != null) {
+            val network = ui.network
+            if (track != null && network != null) {
                 NavigationMap(
                     track = track,
+                    network = network,
                     ui = ui,
                     rotation = rotation,
                     follow = follow,

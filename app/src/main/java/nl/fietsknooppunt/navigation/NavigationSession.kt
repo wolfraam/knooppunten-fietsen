@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import nl.fietsknooppunt.data.KnooppuntNetwork
 import nl.fietsknooppunt.data.KnooppuntRepository
 import nl.fietsknooppunt.data.RouteDao
 
@@ -21,6 +22,8 @@ data class NavigateUiState(
     val routeName: String = "",
     /** null na het laden als de route geen (bekende) knooppunten heeft. */
     val track: RouteTrack? = null,
+    /** Het hele knooppuntennetwerk, voor de knooppunten naast de route op de kaart; null tot het geladen is. */
+    val network: KnooppuntNetwork? = null,
     val locationStatus: LocationStatus = LocationStatus.OK,
     val position: Fix? = null,
     /** Meters langs het traject; null tot de eerste positie. */
@@ -79,7 +82,7 @@ class NavigationSession(
             val route = dao.get(routeId)
             val track = route?.let { RouteTrack.build(network, it.nodeIds) }?.takeIf { it.knooppunten.size >= 2 }
             progress = track?.let(::RouteProgress)
-            _state.update { it.copy(loading = false, routeName = route?.name.orEmpty(), track = track) }
+            _state.update { it.copy(loading = false, routeName = route?.name.orEmpty(), track = track, network = network) }
             pending?.let { (fix, bearing, speed) -> onLocation(fix, bearing, speed) }
             pending = null
         }

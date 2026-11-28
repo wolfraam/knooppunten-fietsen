@@ -9,6 +9,8 @@ import android.location.Location
 import nl.fietsknooppunt.data.Knooppunt
 import nl.fietsknooppunt.data.KnooppuntNetwork
 import nl.fietsknooppunt.data.Place
+import nl.fietsknooppunt.ui.map.NetworkLayers
+import nl.fietsknooppunt.ui.map.trace
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.Projection
@@ -19,7 +21,6 @@ import org.maplibre.android.style.expressions.Expression.exponential
 import org.maplibre.android.style.expressions.Expression.get
 import org.maplibre.android.style.expressions.Expression.has
 import org.maplibre.android.style.expressions.Expression.interpolate
-import org.maplibre.android.style.expressions.Expression.linear
 import org.maplibre.android.style.expressions.Expression.literal
 import org.maplibre.android.style.expressions.Expression.match
 import org.maplibre.android.style.expressions.Expression.product
@@ -45,7 +46,6 @@ import org.maplibre.android.style.layers.PropertyFactory.lineCap
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
 import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
 import org.maplibre.android.style.layers.PropertyFactory.lineJoin
-import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.layers.PropertyFactory.symbolSortKey
 import org.maplibre.android.style.layers.PropertyFactory.symbolZOrder
@@ -54,8 +54,6 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
-import org.maplibre.geojson.MultiLineString
-import org.maplibre.geojson.MultiPoint
 import org.maplibre.geojson.Point
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -92,9 +90,6 @@ class EditMapLayers(
         val anchors: Set<Long> = emptySet(),
     )
 
-    private val overviewLinesSource = GeoJsonSource(OVERVIEW_LINES)
-    private val overviewNodesSource = GeoJsonSource(OVERVIEW_NODES)
-    private val netSource = GeoJsonSource(NET)
     private val routeSource = GeoJsonSource(ROUTE)
     private val gapSource = GeoJsonSource(GAP)
     private val nodeSource = GeoJsonSource(NODES)
@@ -103,49 +98,14 @@ class EditMapLayers(
 
     private var marks = Marks()
     private var place: Place? = null
-    /** Gebied waarvoor het netwerk geladen is (ruimer dan het beeld), en de knooppunten daarin. */
-    private var window: LatLngBounds? = null
-    private var windowNodes: List<Knooppunt> = emptyList()
+    /** Overzicht en netwerk rond het beeld; zelfde regels als bij het navigeren. */
+    private val background = NetworkLayers(style, network, "bewerk")
     private val images = HashSet<String>()
 
     init {
-        listOf(overviewLinesSource, overviewNodesSource, netSource, routeSource, gapSource, nodeSource, pinSource, locationSource)
-            .forEach(style::addSource)
-        fillOverview()
+        listOf(routeSource, gapSource, nodeSource, pinSource, locationSource).forEach(style::addSource)
 
-        // Uitgezoomd (onder MIN_ZOOM_NETWORK) het hele netwerk als overzicht, zonder nummers: een stip per
-        // knooppunt en vanaf OVERVIEW_LINES_ZOOM rechte lijnen tussen verbonden knooppunten. Zo is de kaart
-        // nooit leeg; een tik zoomt daar in (zie KnooppuntMap).
-        style.addLayer(
-            LineLayer("bewerk-overzicht-lijnen", OVERVIEW_LINES).withProperties(
-                lineColor(OVERVIEW_LINE_COLOR),
-                lineWidth(interpolate(linear(), zoom(), stop(OVERVIEW_LINES_ZOOM, 0.6f), stop(MIN_ZOOM_NETWORK, 1.6f))),
-                lineOpacity(interpolate(linear(), zoom(), stop(OVERVIEW_LINES_ZOOM, 0f), stop(OVERVIEW_LINES_ZOOM + 0.5, 0.8f))),
-            ).apply {
-                minZoom = OVERVIEW_LINES_ZOOM.toFloat()
-                maxZoom = MIN_ZOOM_NETWORK.toFloat()
-            },
-        )
-        style.addLayer(
-            CircleLayer("bewerk-overzicht-punten", OVERVIEW_NODES).withProperties(
-                circleRadius(
-                    interpolate(linear(), zoom(), stop(6, 1.2f), stop(OVERVIEW_LINES_ZOOM, 2f), stop(MIN_ZOOM_NETWORK, 4f)),
-                ),
-                circleColor(GREEN),
-                circleOpacity(interpolate(linear(), zoom(), stop(6, 0.6f), stop(9, 0.95f))),
-                circleStrokeColor(WHITE),
-                circleStrokeWidth(interpolate(linear(), zoom(), stop(9, 0f), stop(10, 1f))),
-            ).apply { maxZoom = MIN_ZOOM_NETWORK.toFloat() },
-        )
-
-        // Netwerk: dunne gestippelde lijnen tussen verbonden knooppunten (streepjes in lijndiktes).
-        style.addLayer(
-            LineLayer("bewerk-netwerk", NET).withProperties(
-                lineColor(NET_COLOR),
-                lineWidth(1.5f),
-                lineDasharray(arrayOf(4f / 1.5f, 4f / 1.5f)),
-            ).apply { minZoom = MIN_ZOOM_NETWORK.toFloat() },
-        )
+        // Het netwerk zelf (overzicht en lijnen) staat in [background], onder deze lagen.
         style.addLayer(line("bewerk-route-rand", ROUTE, WHITE, 8f))
         style.addLayer(line("bewerk-route", ROUTE, GREEN, 4f))
         style.addLayer(line("bewerk-gat-rand", GAP, WHITE, 8f))
@@ -213,24 +173,6 @@ class EditMapLayers(
         style.addLayer(CircleLayer("bewerk-locatie", LOCATION).withProperties(circleRadius(7f), circleColor(BLUE)))
     }
 
-    /**
-     * Het overzicht van het hele land, één keer bij het laden: alle knooppunten als één MultiPoint en alle
-     * verbindingen als één MultiLineString van rechte stukken (de echte paden pas vanaf [MIN_ZOOM_NETWORK]).
-     */
-    private fun fillOverview() {
-        val nodes = network.byId.values
-        val lines = ArrayList<List<Point>>()
-        for (k in nodes) {
-            for (n in network.neighboursOf(k.id)) {
-                if (n < k.id) continue // elke verbinding één keer
-                val other = network[n] ?: continue
-                lines += listOf(Point.fromLngLat(k.lon, k.lat), Point.fromLngLat(other.lon, other.lat))
-            }
-        }
-        overviewNodesSource.setGeoJson(Feature.fromGeometry(MultiPoint.fromLngLats(nodes.map { Point.fromLngLat(it.lon, it.lat) })))
-        overviewLinesSource.setGeoJson(Feature.fromGeometry(MultiLineString.fromLngLats(lines)))
-    }
-
     private fun line(id: String, source: String, color: Int, width: Float) = LineLayer(id, source).withProperties(
         lineColor(color),
         lineWidth(width),
@@ -245,7 +187,7 @@ class EditMapLayers(
         if (new.gap != old.gap) {
             val features = new.gap?.let { (a, b) ->
                 val ka = network[a]; val kb = network[b]
-                if (ka != null && kb != null) listOf(Feature.fromGeometry(LineString.fromLngLats(trace(ka, kb)))) else null
+                if (ka != null && kb != null) listOf(Feature.fromGeometry(LineString.fromLngLats(network.trace(ka, kb)))) else null
             }.orEmpty()
             gapSource.setGeoJson(FeatureCollection.fromFeatures(features))
         }
@@ -274,42 +216,9 @@ class EditMapLayers(
         locationSource.setGeoJson(FeatureCollection.fromFeatures(features))
     }
 
-    /**
-     * Laadt het netwerk rond het beeld als dat nodig is: pas vanaf [MIN_ZOOM_NETWORK], en ruim om het
-     * beeld heen zodat er bij een beetje schuiven niets bij hoeft.
-     */
+    /** Laadt het netwerk rond het beeld als dat nodig is; zie [NetworkLayers.updateWindow]. */
     fun updateWindow(view: LatLngBounds, zoom: Double) {
-        if (zoom < MIN_ZOOM_NETWORK) {
-            if (window == null) return
-            window = null
-            windowNodes = emptyList()
-            netSource.setGeoJson(FeatureCollection.fromFeatures(emptyList()))
-            updateNodes()
-            return
-        }
-        val current = window
-        // Ver uitgezoomd geladen en nu ver ingezoomd: niet nodig om opnieuw te laden.
-        if (current != null && current.contains(view)) return
-        val latPad = view.latitudeSpan
-        val lonPad = view.longitudeSpan
-        val w = LatLngBounds.from(
-            view.latitudeNorth + latPad, view.longitudeEast + lonPad,
-            view.latitudeSouth - latPad, view.longitudeWest - lonPad,
-        )
-        window = w
-        windowNodes = network.inBox(w.latitudeNorth, w.latitudeSouth, w.longitudeEast, w.longitudeWest)
-
-        val ids = windowNodes.mapTo(HashSet()) { it.id }
-        val lines = ArrayList<Feature>()
-        for (k in windowNodes) {
-            for (n in network.neighboursOf(k.id)) {
-                if (n in ids && n < k.id) continue // elke lijn één keer
-                val other = network[n] ?: continue
-                lines += Feature.fromGeometry(LineString.fromLngLats(trace(k, other)))
-            }
-        }
-        netSource.setGeoJson(FeatureCollection.fromFeatures(lines))
-        updateNodes()
+        if (background.updateWindow(view, zoom)) updateNodes()
     }
 
     /** Wat er ligt onder ([x], [y]) in schermpixels: eerst de speld, dan een knooppunt. */
@@ -335,7 +244,7 @@ class EditMapLayers(
     /** Knooppunten op de kaart: die van het geladen netwerk (alleen ingezoomd) plus altijd die van de route. */
     private fun shownNodes(): LinkedHashMap<Long, Knooppunt> {
         val result = LinkedHashMap<Long, Knooppunt>()
-        windowNodes.forEach { result[it.id] = it }
+        background.windowNodes.forEach { result[it.id] = it }
         marks.route.forEach { id -> network[id]?.let { result[id] = it } }
         return result
     }
@@ -387,22 +296,10 @@ class EditMapLayers(
         if (nodes.size < 2) return FeatureCollection.fromFeatures(emptyList())
         val points = ArrayList<Point>()
         for (i in 1 until nodes.size) {
-            val part = trace(nodes[i - 1], nodes[i])
+            val part = network.trace(nodes[i - 1], nodes[i])
             points.addAll(if (i == 1) part else part.subList(1, part.size))
         }
         return FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(points)))
-    }
-
-    /** De verbinding van [from] naar [to]: over de weg als het pad bekend is, anders recht. */
-    private fun trace(from: Knooppunt, to: Knooppunt): List<Point> {
-        val pts = network.path(from.id, to.id)
-        val inner = if (pts != null) (pts.size / 2 - 2).coerceAtLeast(0) else 0
-        val out = ArrayList<Point>(inner + 2)
-        out += Point.fromLngLat(from.lon, from.lat)
-        // Eerste en laatste punt van het pad zijn de knooppunten zelf; die komen exact uit from/to.
-        for (i in 1..inner) out += Point.fromLngLat(pts!![2 * i + 1], pts[2 * i])
-        out += Point.fromLngLat(to.lon, to.lat)
-        return out
     }
 
     private fun dp(v: Float) = v * density
@@ -516,13 +413,8 @@ class EditMapLayers(
 
     companion object {
         /** Vanaf dit zoomniveau (MapLibre, tegels van 512 px) is het hele netwerk te zien. */
-        const val MIN_ZOOM_NETWORK = 11.0
-        /** Daaronder het overzicht: stippen, en vanaf dit zoomniveau ook de verbindingen als rechte lijnen. */
-        private const val OVERVIEW_LINES_ZOOM = 8.5
+        const val MIN_ZOOM_NETWORK = NetworkLayers.MIN_ZOOM_NETWORK
 
-        private const val OVERVIEW_LINES = "bewerk-overzicht-lijnen"
-        private const val OVERVIEW_NODES = "bewerk-overzicht-punten"
-        private const val NET = "bewerk-netwerk"
         private const val ROUTE = "bewerk-route"
         private const val GAP = "bewerk-gat"
         private const val NODES = "bewerk-knooppunten"
@@ -548,9 +440,7 @@ class EditMapLayers(
         private const val ORANGE = 0xFFC2410C.toInt()
         private const val INK = 0xFF17211B.toInt()
         private const val WHITE = 0xFFFFFFFF.toInt()
-        private const val NET_COLOR = 0xFF8FA595.toInt()
-        private const val OVERVIEW_LINE_COLOR = 0xFF5B8A6E.toInt()
-        private const val NODE_BORDER = 0xFF6E8B78.toInt()
+        private const val NODE_BORDER = NetworkLayers.NODE_BORDER
         private const val SUGGESTION_RING = 0x471E7348
         private const val ANCHOR_RING = 0x59C2410C
         private const val PIN_COLOR = 0xFFB3261E.toInt()
