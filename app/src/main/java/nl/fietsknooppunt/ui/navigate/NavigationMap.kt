@@ -2,6 +2,8 @@ package nl.fietsknooppunt.ui.navigate
 
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -12,8 +14,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.doOnLayout
+import kotlinx.coroutines.delay
 import nl.fietsknooppunt.data.KnooppuntNetwork
 import nl.fietsknooppunt.navigation.Fix
 import nl.fietsknooppunt.navigation.NavigateUiState
@@ -52,6 +56,8 @@ enum class MapRotation {
  * midden, zodat je verder vooruit kijkt); [rotation] bepaalt hoe de kaart draait. Draaien met twee
  * vingers meldt [onUserRotate] (dan hoort [rotation] [MapRotation.FREE] te worden).
  * [onOrientation] meldt hoe de kaart gedraaid staat (graden, tegen de klok in), voor het kompas.
+ * [contentPadding] is wat er boven en onder over de kaart ligt (zwevende kaart, paneel): de camera
+ * houdt de eigen positie in het vrije deel ertussen.
  */
 @Composable
 fun NavigationMap(
@@ -65,8 +71,18 @@ fun NavigationMap(
     onUserRotate: () -> Unit,
     onOrientation: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val topPx = with(density) { contentPadding.calculateTopPadding().roundToPx() }
+    val bottomPx = with(density) { contentPadding.calculateBottomPadding().roundToPx() }
+    // Pas als het paneel uitgeschoven is de camera verplaatsen, niet bij elk beeldje van de animatie.
+    var insets by remember { mutableStateOf(MapInsets(topPx, bottomPx)) }
+    LaunchedEffect(topPx, bottomPx) {
+        delay(INSETS_SETTLE_MS)
+        insets = MapInsets(topPx, bottomPx)
+    }
     val currentOnUserDrag by rememberUpdatedState(onUserDrag)
     val currentOnUserRotate by rememberUpdatedState(onUserRotate)
     val currentOnOrientation by rememberUpdatedState(onOrientation)
@@ -137,14 +153,14 @@ fun NavigationMap(
     }
 
     // Tot de eerste positie: de hele route in beeld.
-    LaunchedEffect(map, track) {
+    LaunchedEffect(map, track, insets) {
         val m = map ?: return@LaunchedEffect
         val points = track.knooppunten.map { LatLng(it.lat, it.lon) }
         val bounds = LatLngBounds.Builder().includes(points).build()
         mapView.doOnLayout {
             if (ui.position == null) {
                 val pad = (48 * context.resources.displayMetrics.density).toInt()
-                m.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, pad))
+                m.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, pad, insets.top + pad, pad, insets.bottom + pad))
             }
         }
     }
@@ -156,7 +172,7 @@ fun NavigationMap(
         m.animateCamera(CameraUpdateFactory.bearingTo(targetBearing(rotation, ui.heading, m)), ANIMATION_MS)
     }
 
-    LaunchedEffect(map, ui.position, ui.heading, follow, rotation, ui.rejoin) {
+    LaunchedEffect(map, ui.position, ui.heading, follow, rotation, ui.rejoin, insets) {
         if (!follow) {
             // De gebruiker kijkt rond; bij weer volgen (knop "Volg mijn positie") opnieuw inzoomen.
             zoomInOnFollow[0] = true
@@ -168,10 +184,12 @@ fun NavigationMap(
         val current = m.cameraPosition
         val bearing = targetBearing(rotation, ui.heading, m)
         val rejoin = ui.rejoin
+        // Het vrije deel van de kaart tussen zwevende kaart en paneel (nooit minder dan een derde).
+        val visible = (mapView.height - insets.top - insets.bottom).coerceAtLeast(mapView.height / 3)
         val zoom = if (rejoin != null) {
             // Naast de route: zo ver uitzoomen dat het terugkeerpunt in beeld is; terug op de route weer inzoomen.
-            val density = context.resources.displayMetrics.density
-            val fit = fitZoom(pos, rejoin, bearing, mapView.width / density, mapView.height / density)
+            val dpScale = context.resources.displayMetrics.density
+            val fit = fitZoom(pos, rejoin, bearing, mapView.width / dpScale, visible / dpScale)
             zoomInOnFollow[0] = true
             if (zoomedOffRoute[0]) minOf(current.zoom, fit) else fit
         } else {
@@ -182,13 +200,15 @@ fun NavigationMap(
             if (current.zoom >= FOLLOW_ZOOM - 0.5) zoomInOnFollow[0] = false
             z
         }
-        // Eigen positie op ~70% van de hoogte: meer zicht op wat komt.
-        val top = mapView.height * 0.4
+        // Eigen positie op ~70% van het vrije deel: meer zicht op wat komt. MapLibre zet het doel
+        // midden in wat de padding overlaat: (top + hoogte - onder) / 2.
+        val top = insets.top + visible * 0.4
+        val bottom = (mapView.height - insets.top - visible).toDouble()
         val camera = CameraPosition.Builder(current)
             .target(LatLng(pos.lat, pos.lon))
             .zoom(zoom)
             .bearing(bearing)
-            .padding(0.0, top, 0.0, 0.0)
+            .padding(0.0, top, 0.0, bottom)
             .build()
         m.animateCamera(CameraUpdateFactory.newCameraPosition(camera), ANIMATION_MS)
     }
@@ -201,9 +221,12 @@ fun NavigationMap(
 
     Box(modifier) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
-        MapAttribution(Modifier.align(Alignment.BottomStart))
+        MapAttribution(Modifier.align(Alignment.BottomStart).padding(bottom = contentPadding.calculateBottomPadding()))
     }
 }
+
+/** Wat er boven en onder over de kaart ligt, in pixels. */
+private data class MapInsets(val top: Int, val bottom: Int)
 
 /**
  * Zoomniveau waarop [rejoin] nog in beeld is met de eigen positie op 70% van de hoogte van een
@@ -244,4 +267,6 @@ private const val WINDOW_CHECK_MS = 500L
 /** Verder dan dit zoomt de kaart niet vanzelf uit om het terugkeerpunt te tonen. */
 private const val MIN_FIT_ZOOM = 12.0
 private const val FIT_MARGIN_DP = 40.0
+/** Zo lang moet [NavigationMap]'s contentPadding stilstaan voordat de camera zich eraan aanpast. */
+private const val INSETS_SETTLE_MS = 150L
 private const val EARTH_CIRCUMFERENCE = 40_075_016.686
