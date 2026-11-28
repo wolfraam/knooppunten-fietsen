@@ -124,7 +124,11 @@ fun KnooppuntMap(
                 when (val hit = l.hitTest(m.projection, screen.x, screen.y)) {
                     EditMapLayers.Hit.Pin -> currentOnPinTap()
                     is EditMapLayers.Hit.Node -> currentOnTap(hit.knooppunt)
-                    null -> return@addOnMapClickListener false
+                    null -> {
+                        // Uitgezoomd staat alleen het overzicht (zonder nummers): een tik zoomt daar in om te kiezen.
+                        if (m.cameraPosition.zoom >= EditMapLayers.MIN_ZOOM_NETWORK) return@addOnMapClickListener false
+                        m.animateCamera(CameraUpdateFactory.newLatLngZoom(latLng, DETAIL_ZOOM))
+                    }
                 }
                 true
             }

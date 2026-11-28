@@ -19,6 +19,7 @@ import org.maplibre.android.style.expressions.Expression.exponential
 import org.maplibre.android.style.expressions.Expression.get
 import org.maplibre.android.style.expressions.Expression.has
 import org.maplibre.android.style.expressions.Expression.interpolate
+import org.maplibre.android.style.expressions.Expression.linear
 import org.maplibre.android.style.expressions.Expression.literal
 import org.maplibre.android.style.expressions.Expression.match
 import org.maplibre.android.style.expressions.Expression.product
@@ -44,6 +45,7 @@ import org.maplibre.android.style.layers.PropertyFactory.lineCap
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
 import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
 import org.maplibre.android.style.layers.PropertyFactory.lineJoin
+import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.layers.PropertyFactory.symbolSortKey
 import org.maplibre.android.style.layers.PropertyFactory.symbolZOrder
@@ -52,6 +54,8 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
+import org.maplibre.geojson.MultiLineString
+import org.maplibre.geojson.MultiPoint
 import org.maplibre.geojson.Point
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -88,6 +92,8 @@ class EditMapLayers(
         val anchors: Set<Long> = emptySet(),
     )
 
+    private val overviewLinesSource = GeoJsonSource(OVERVIEW_LINES)
+    private val overviewNodesSource = GeoJsonSource(OVERVIEW_NODES)
     private val netSource = GeoJsonSource(NET)
     private val routeSource = GeoJsonSource(ROUTE)
     private val gapSource = GeoJsonSource(GAP)
@@ -103,7 +109,34 @@ class EditMapLayers(
     private val images = HashSet<String>()
 
     init {
-        listOf(netSource, routeSource, gapSource, nodeSource, pinSource, locationSource).forEach(style::addSource)
+        listOf(overviewLinesSource, overviewNodesSource, netSource, routeSource, gapSource, nodeSource, pinSource, locationSource)
+            .forEach(style::addSource)
+        fillOverview()
+
+        // Uitgezoomd (onder MIN_ZOOM_NETWORK) het hele netwerk als overzicht, zonder nummers: een stip per
+        // knooppunt en vanaf OVERVIEW_LINES_ZOOM rechte lijnen tussen verbonden knooppunten. Zo is de kaart
+        // nooit leeg; een tik zoomt daar in (zie KnooppuntMap).
+        style.addLayer(
+            LineLayer("bewerk-overzicht-lijnen", OVERVIEW_LINES).withProperties(
+                lineColor(OVERVIEW_LINE_COLOR),
+                lineWidth(interpolate(linear(), zoom(), stop(OVERVIEW_LINES_ZOOM, 0.6f), stop(MIN_ZOOM_NETWORK, 1.6f))),
+                lineOpacity(interpolate(linear(), zoom(), stop(OVERVIEW_LINES_ZOOM, 0f), stop(OVERVIEW_LINES_ZOOM + 0.5, 0.8f))),
+            ).apply {
+                minZoom = OVERVIEW_LINES_ZOOM.toFloat()
+                maxZoom = MIN_ZOOM_NETWORK.toFloat()
+            },
+        )
+        style.addLayer(
+            CircleLayer("bewerk-overzicht-punten", OVERVIEW_NODES).withProperties(
+                circleRadius(
+                    interpolate(linear(), zoom(), stop(6, 1.2f), stop(OVERVIEW_LINES_ZOOM, 2f), stop(MIN_ZOOM_NETWORK, 4f)),
+                ),
+                circleColor(GREEN),
+                circleOpacity(interpolate(linear(), zoom(), stop(6, 0.6f), stop(9, 0.95f))),
+                circleStrokeColor(WHITE),
+                circleStrokeWidth(interpolate(linear(), zoom(), stop(9, 0f), stop(10, 1f))),
+            ).apply { maxZoom = MIN_ZOOM_NETWORK.toFloat() },
+        )
 
         // Netwerk: dunne gestippelde lijnen tussen verbonden knooppunten (streepjes in lijndiktes).
         style.addLayer(
@@ -178,6 +211,24 @@ class EditMapLayers(
             ),
         )
         style.addLayer(CircleLayer("bewerk-locatie", LOCATION).withProperties(circleRadius(7f), circleColor(BLUE)))
+    }
+
+    /**
+     * Het overzicht van het hele land, één keer bij het laden: alle knooppunten als één MultiPoint en alle
+     * verbindingen als één MultiLineString van rechte stukken (de echte paden pas vanaf [MIN_ZOOM_NETWORK]).
+     */
+    private fun fillOverview() {
+        val nodes = network.byId.values
+        val lines = ArrayList<List<Point>>()
+        for (k in nodes) {
+            for (n in network.neighboursOf(k.id)) {
+                if (n < k.id) continue // elke verbinding één keer
+                val other = network[n] ?: continue
+                lines += listOf(Point.fromLngLat(k.lon, k.lat), Point.fromLngLat(other.lon, other.lat))
+            }
+        }
+        overviewNodesSource.setGeoJson(Feature.fromGeometry(MultiPoint.fromLngLats(nodes.map { Point.fromLngLat(it.lon, it.lat) })))
+        overviewLinesSource.setGeoJson(Feature.fromGeometry(MultiLineString.fromLngLats(lines)))
     }
 
     private fun line(id: String, source: String, color: Int, width: Float) = LineLayer(id, source).withProperties(
@@ -466,7 +517,11 @@ class EditMapLayers(
     companion object {
         /** Vanaf dit zoomniveau (MapLibre, tegels van 512 px) is het hele netwerk te zien. */
         const val MIN_ZOOM_NETWORK = 11.0
+        /** Daaronder het overzicht: stippen, en vanaf dit zoomniveau ook de verbindingen als rechte lijnen. */
+        private const val OVERVIEW_LINES_ZOOM = 8.5
 
+        private const val OVERVIEW_LINES = "bewerk-overzicht-lijnen"
+        private const val OVERVIEW_NODES = "bewerk-overzicht-punten"
         private const val NET = "bewerk-netwerk"
         private const val ROUTE = "bewerk-route"
         private const val GAP = "bewerk-gat"
@@ -494,6 +549,7 @@ class EditMapLayers(
         private const val INK = 0xFF17211B.toInt()
         private const val WHITE = 0xFFFFFFFF.toInt()
         private const val NET_COLOR = 0xFF8FA595.toInt()
+        private const val OVERVIEW_LINE_COLOR = 0xFF5B8A6E.toInt()
         private const val NODE_BORDER = 0xFF6E8B78.toInt()
         private const val SUGGESTION_RING = 0x471E7348
         private const val ANCHOR_RING = 0x59C2410C

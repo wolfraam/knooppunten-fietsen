@@ -368,7 +368,7 @@ private fun InstructionBanner(edit: EditState, place: String, onCancel: () -> Un
 
 /**
  * Legenda van de kaart. Uitgeklapt bij het eerste gebruik; ingeklapt blijft er een knopje over
- * (de keuze wordt onthouden). Uitgezoomd staat er altijd bij dat je moet inzoomen.
+ * (de keuze wordt onthouden). Uitgezoomd staat er altijd bij dat een tik op de kaart inzoomt.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -378,7 +378,7 @@ private fun MapLegend(zoomedOut: Boolean, expanded: Boolean, onExpandedChange: (
         if (zoomedOut) {
             Surface(shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.94f), shadowElevation = 2.dp) {
                 Text(
-                    "Zoom in om knooppunten te zien",
+                    "Tik op de kaart om daar in te zoomen",
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.labelMedium,
                     color = ink,
