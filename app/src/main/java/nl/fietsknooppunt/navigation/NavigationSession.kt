@@ -56,7 +56,13 @@ data class NavigateUiState(
     val passedPoints: Int = 0,
     /** De knooppunt-id's van de route zoals die nu genavigeerd wordt. */
     val routeNodeIds: List<Long> = emptyList(),
-)
+) {
+    /**
+     * Wat je gefietst hebt, voor bij aankomst: hetzelfde getal als bij "Afgelegd" (ook de weg naar de route en
+     * omwegen tellen mee). Heeft de ritmeter niets gemeten, dan de afstand langs de route.
+     */
+    val riddenTotal: Double get() = trip.distance.takeIf { it > 0.0 } ?: ridden
+}
 
 /**
  * De lopende navigatie, los van het scherm: posities komen van de voorgrondservice, zodat de

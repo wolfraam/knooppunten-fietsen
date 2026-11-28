@@ -222,7 +222,7 @@ class NavigationService : Service() {
         return when {
             ui.loading -> "Navigatie" to ui.routeName
             track == null -> "Navigatie" to "Deze route heeft te weinig knooppunten"
-            ui.arrived -> "Je bent er!" to "${formatDistance(ui.ridden)} gefietst"
+            ui.arrived -> "Je bent er!" to "${formatDistance(ui.riddenTotal)} gefietst"
             ui.locationStatus == LocationStatus.DISABLED -> "Locatie staat uit" to "Zet locatie aan om te navigeren"
             info == null -> "Locatie zoeken…" to ui.routeName
             ui.wrongWay -> "Keer om" to "Je fietst de verkeerde kant op"

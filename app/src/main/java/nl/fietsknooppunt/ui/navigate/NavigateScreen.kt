@@ -381,7 +381,7 @@ private fun TopCard(
                     ui.arrived -> Column {
                         Text("Je bent er!", color = onGreen, fontSize = 28.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            "Knooppunt ${track.knooppunten.last().ref} · ${formatDistance(ui.ridden)} gefietst",
+                            "Knooppunt ${track.knooppunten.last().ref} · ${formatDistance(ui.riddenTotal)} gefietst",
                             color = onGreen.copy(alpha = 0.85f),
                             style = MaterialTheme.typography.bodyLarge,
                         )
@@ -745,10 +745,15 @@ private fun NodeStrip(track: RouteTrack, next: Int, onShow: (Int) -> Unit) {
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     BoxWithConstraints(Modifier.fillMaxWidth().height(STRIP_TOUCH)) {
         // Past alles met genoeg ruimte ertussen, dan over de hele breedte verdeeld; anders vaste afstand en schuiven.
-        val spreadGap = if (count > 1) (maxWidth - STRIP_TOUCH * count) / (count - 1) else 0.dp
-        val gap = if (spreadGap >= STRIP_GAP) spreadGap else STRIP_GAP
+        // In hele pixels, zoals de vakjes en de tussenruimte ook echt geplaatst worden: anders is de rij net een
+        // pixel breder dan het scherm, kan hij "schuiven" en vervaagt het laatste knooppunt terwijl alles past.
+        val density = LocalDensity.current
+        val touchPx = with(density) { STRIP_TOUCH.roundToPx() }
+        val spreadPx = if (count > 1) (constraints.maxWidth - touchPx * count) / (count - 1) else 0
+        val gapPx = maxOf(spreadPx, with(density) { STRIP_GAP.roundToPx() })
+        val gap = with(density) { gapPx.toDp() }
         val scroll = rememberScrollState()
-        val step = with(LocalDensity.current) { (STRIP_TOUCH + gap).toPx() }
+        val step = (touchPx + gapPx).toFloat()
         var placed by remember { mutableStateOf(false) }
         LaunchedEffect(next, step) {
             val target = ((next - 2).coerceAtLeast(0) * step).roundToInt()

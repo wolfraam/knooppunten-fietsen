@@ -123,6 +123,33 @@ class EditMapLayers(
             ),
         )
 
+        // Eigen locatie: nauwkeurigheidscirkel in meters (straal verdubbelt per zoomniveau) en een blauwe stip.
+        // Onder de knooppunten: sta je bij een knooppunt (waar je vaak begint), dan blijft het nummer leesbaar.
+        style.addLayer(
+            CircleLayer("bewerk-locatie-nauwkeurigheid", LOCATION).withProperties(
+                circleRadius(
+                    interpolate(
+                        exponential(2), zoom(),
+                        stop(0, get(RADIUS_Z0)),
+                        stop(22, product(get(RADIUS_Z0), literal(1 shl 22))),
+                    ),
+                ),
+                circleColor(ACCURACY),
+                circleStrokeColor(ACCURACY_EDGE),
+                circleStrokeWidth(1f),
+                circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
+            ),
+        )
+        style.addLayer(
+            CircleLayer("bewerk-locatie-rand", LOCATION).withProperties(
+                circleRadius(10f),
+                circleColor(WHITE),
+                circleStrokeColor(SHADOW),
+                circleStrokeWidth(1f),
+            ),
+        )
+        style.addLayer(CircleLayer("bewerk-locatie", LOCATION).withProperties(circleRadius(7f), circleColor(BLUE)))
+
         // Uitgezoomd alleen de knooppunten van de route; de rest van het netwerk pas vanaf MIN_ZOOM_NETWORK.
         val visible = step(zoom(), switchCase(eq(get(KIND), literal(KIND_NET)), literal(0f), literal(1f)), stop(MIN_ZOOM_NETWORK, 1f))
         style.addLayer(
@@ -151,32 +178,6 @@ class EditMapLayers(
                 iconIgnorePlacement(true),
             ),
         )
-
-        // Eigen locatie: nauwkeurigheidscirkel in meters (straal verdubbelt per zoomniveau) en een blauwe stip.
-        style.addLayer(
-            CircleLayer("bewerk-locatie-nauwkeurigheid", LOCATION).withProperties(
-                circleRadius(
-                    interpolate(
-                        exponential(2), zoom(),
-                        stop(0, get(RADIUS_Z0)),
-                        stop(22, product(get(RADIUS_Z0), literal(1 shl 22))),
-                    ),
-                ),
-                circleColor(ACCURACY),
-                circleStrokeColor(ACCURACY_EDGE),
-                circleStrokeWidth(1f),
-                circlePitchAlignment(Property.CIRCLE_PITCH_ALIGNMENT_MAP),
-            ),
-        )
-        style.addLayer(
-            CircleLayer("bewerk-locatie-rand", LOCATION).withProperties(
-                circleRadius(10f),
-                circleColor(WHITE),
-                circleStrokeColor(SHADOW),
-                circleStrokeWidth(1f),
-            ),
-        )
-        style.addLayer(CircleLayer("bewerk-locatie", LOCATION).withProperties(circleRadius(7f), circleColor(BLUE)))
     }
 
     private fun line(id: String, source: String, color: Int, width: Float) = LineLayer(id, source).withProperties(

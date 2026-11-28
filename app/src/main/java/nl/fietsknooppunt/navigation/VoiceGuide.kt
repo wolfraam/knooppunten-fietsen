@@ -107,7 +107,7 @@ class VoiceGuide(
 
         if (s.arrived) {
             arrived = true
-            return Announcement.ARRIVAL to "Je bent er! Je hebt ${spokenDistance(s.ridden)} gefietst."
+            return Announcement.ARRIVAL to "Je bent er! Je hebt ${spokenDistance(s.riddenTotal)} gefietst."
         }
 
         val rejoin = s.rejoin

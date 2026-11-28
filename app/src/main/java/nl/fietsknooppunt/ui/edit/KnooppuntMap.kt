@@ -87,8 +87,10 @@ fun KnooppuntMap(
     // Begint de kaart op de eigen locatie (lege route), dan komt er straks ook een knooppunt in beeld.
     val (start, startsAtLocation) = remember {
         val empty = state.points.isEmpty()
+        // Alleen als er knooppunten in de buurt zijn: buiten Nederland is de kaart leeg.
         val known = if (empty && hasLocationPermission(context)) {
             recentKnownLocation(context.getSystemService(LocationManager::class.java), START_LOCATION_MAX_AGE_MS)
+                ?.takeIf { nearestKnooppunt(network, it.latitude, it.longitude) != null }
         } else {
             null
         }
@@ -249,8 +251,13 @@ fun KnooppuntMap(
             return@LaunchedEffect
         }
         val zoomTo = { lat: Double, lon: Double ->
-            val zoom = locateZoom(m, network, lat, lon, (min(mapView.width, mapView.height) * 0.15).toInt())
-            m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), zoom))
+            if (nearestKnooppunt(network, lat, lon) == null) {
+                // Buiten Nederland (of ver van het netwerk) is er geen kaart en zijn er geen knooppunten: niet heen springen.
+                currentOnLocateMessage("Er zijn geen knooppunten in de buurt van je locatie")
+            } else {
+                val zoom = locateZoom(m, network, lat, lon, (min(mapView.width, mapView.height) * 0.15).toInt())
+                m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), zoom))
+            }
         }
         val known = tracker.last ?: recentKnownLocation(manager)
         if (known != null) {

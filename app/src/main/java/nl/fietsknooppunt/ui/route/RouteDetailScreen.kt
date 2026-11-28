@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -187,6 +186,8 @@ class RouteDetailViewModel(
 private val MAP_HEIGHT = 300.dp
 /** Zoveel schuift het paneel over de onderkant van de kaart. */
 private val SHEET_OVERLAP = 24.dp
+/** Hoogte van de balk met de terugknop onder de statusbalk (knop van 48 dp met 12 dp eromheen). */
+private val TOP_BAR_HEIGHT = 72.dp
 
 /**
  * Routescherm: grote kaart bovenaan, daaroverheen een paneel met naam, Navigeren, de knooppunten
@@ -309,10 +310,19 @@ fun RouteDetailScreen(
             }
         }
 
-        // Statusbalk: eerst kaart, met het scrollen steeds meer achtergrond (de tekst eronder blijft leesbaar).
-        val mapPx = with(LocalDensity.current) { (MAP_HEIGHT - SHEET_OVERLAP).toPx() }
-        val scrim = (scroll.value / mapPx).coerceIn(0f, 1f)
-        Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(background.copy(alpha = scrim)))
+        // Statusbalk en terugknop: eerst kaart; schuift het blad eronder, dan komt er achtergrond achter, zodat de
+        // tekst niet onder de statusbalk of de terugknop door loopt.
+        val density = LocalDensity.current
+        val sheetTop = with(density) { (MAP_HEIGHT - SHEET_OVERLAP).toPx() } - scroll.value
+        val barBottom = WindowInsets.statusBars.getTop(density) + with(density) { TOP_BAR_HEIGHT.toPx() }
+        val fade = with(density) { 24.dp.toPx() }
+        val scrim = ((barBottom - sheetTop) / fade).coerceIn(0f, 1f)
+        Box(
+            Modifier.fillMaxWidth()
+                .background(background.copy(alpha = scrim))
+                .statusBarsPadding()
+                .height(TOP_BAR_HEIGHT),
+        )
 
         Surface(
             shape = CircleShape,

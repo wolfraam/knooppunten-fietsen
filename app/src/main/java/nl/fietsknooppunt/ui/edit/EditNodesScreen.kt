@@ -330,10 +330,11 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: (discarded: Boolean) 
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         val n = ui.edit.points.size
-                        val km = remember(network, ui.edit.points) { Math.round(network.routeLength(ui.edit.points) / 1000.0) }
+                        // Zoals in de lijst en op het routescherm: "570 m", "12,4 km" (afgerond op hele km stond hier "0 km" of "1 km").
+                        val length = remember(network, ui.edit.points) { formatDistance(network.routeLength(ui.edit.points)) }
                         val title = buildString {
                             append("Route · $n ${if (n == 1) "knooppunt" else "knooppunten"}")
-                            if (n >= 2) append(" · $km km")
+                            if (n >= 2) append(" · $length")
                         }
                         Text(title, style = MaterialTheme.typography.titleSmall)
                         val manual = ui.edit.route.count { !it.auto }

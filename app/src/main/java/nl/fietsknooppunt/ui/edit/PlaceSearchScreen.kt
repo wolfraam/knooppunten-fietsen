@@ -26,7 +26,10 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -34,8 +37,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import nl.fietsknooppunt.R
 import nl.fietsknooppunt.data.Place
@@ -98,9 +103,16 @@ private fun SearchBar(query: String, onQuery: (String) -> Unit, onBack: () -> Un
         IconButton(onClick = onBack) {
             Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Terug naar de kaart")
         }
+        // De vorige zoekterm staat er bij openen geselecteerd: typen vervangt hem (anders stond de cursor vooraan
+        // en werd "Hilversum" + "Bussum" samen "HilversumBussum").
+        var field by remember { mutableStateOf(TextFieldValue(query, TextRange(0, query.length))) }
+        val value = if (field.text == query) field else TextFieldValue(query, TextRange(query.length))
         TextField(
-            value = query,
-            onValueChange = onQuery,
+            value = value,
+            onValueChange = {
+                field = it
+                if (it.text != query) onQuery(it.text)
+            },
             modifier = Modifier.weight(1f).focusRequester(focus),
             placeholder = { Text(placeholder) },
             singleLine = true,
