@@ -12,6 +12,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,7 +24,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +64,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -73,7 +79,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -98,7 +104,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.math.roundToInt
 import nl.fietsknooppunt.R
 import nl.fietsknooppunt.navigation.LocationStatus
 import nl.fietsknooppunt.navigation.NavigateUiState
@@ -111,6 +116,9 @@ import nl.fietsknooppunt.ui.edit.LOCATION_PERMISSIONS
 import nl.fietsknooppunt.ui.edit.hasLocationPermission
 import nl.fietsknooppunt.ui.map.MapCompass
 import nl.fietsknooppunt.ui.theme.Orange
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** Waarom er (nog) geen positie is. */
 private enum class LocationState { OK, NO_PERMISSION, DISABLED }
@@ -436,7 +444,8 @@ private fun NodeBadge(ref: String, size: Dp, fontSize: TextUnit, fill: Color, te
 
 /**
  * Paneel onderin. Uitgeklapt: wat er nog komt, de knooppunten op een rij, ritgegevens en Stoppen.
- * Ingeklapt: alleen te gaan, snelheid en afgelegd. Wisselen met het streepje bovenaan of door te vegen.
+ * Ingeklapt: alleen te gaan, snelheid en afgelegd. Wisselen met het streepje bovenaan of door te slepen:
+ * het paneel volgt de vinger en springt bij loslaten naar de dichtstbijzijnde stand.
  */
 @Composable
 private fun BottomPanel(
@@ -451,26 +460,56 @@ private fun BottomPanel(
     val collapsible = track != null
     val currentExpanded by rememberUpdatedState(expanded)
     val currentOnExpandedChange by rememberUpdatedState(onExpandedChange)
-    val swipe = with(LocalDensity.current) { SWIPE_DP.toPx() }
+    val density = LocalDensity.current
+    val commitDistance = with(density) { DRAG_COMMIT_DP.toPx() }
+    val flingVelocity = with(density) { DRAG_FLING_DP.toPx() }
+    val fallbackTravel = with(density) { DRAG_FALLBACK_TRAVEL_DP.toPx() }
+    // Natuurlijke hoogte van de inhoud per stand, voor hoe ver het paneel vrij mag meebewegen.
+    var expandedHeight by remember { mutableIntStateOf(0) }
+    var collapsedHeight by remember { mutableIntStateOf(0) }
+    // Sleepafstand in px, positief is omlaag. Omlaag schuift het paneel weg, omhoog groeit het.
+    var drag by remember { mutableFloatStateOf(0f) }
+    var settle by remember { mutableStateOf<Job?>(null) }
+    val dragState = rememberDraggableState { delta ->
+        val travel = (expandedHeight - collapsedHeight).toFloat().takeIf { it > 0f } ?: fallbackTravel
+        val range = if (currentExpanded) 0f..travel else -travel..0f
+        // Binnen het bereik één op één, daarbuiten met tegenzin.
+        val next = drag + delta
+        drag = if (next in range) next else drag + delta * DRAG_RESISTANCE
+    }
     Surface(
-        modifier.fillMaxWidth(),
+        modifier.fillMaxWidth()
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val pull = (-drag).coerceAtLeast(0f).roundToInt().coerceAtMost(placeable.height)
+                // Omhoog: de extra hoogte steekt boven het paneel uit, zodat de kaart niet meeschuift.
+                layout(placeable.width, placeable.height - pull) {
+                    placeable.place(0, drag.coerceAtLeast(0f).roundToInt() - pull)
+                }
+            },
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 8.dp,
     ) {
         Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().then(
-                if (!collapsible) Modifier else Modifier.pointerInput(Unit) {
-                    var dragged = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { dragged = 0f },
-                        onDragEnd = {
-                            if (dragged > swipe && currentExpanded) currentOnExpandedChange(false)
-                            if (dragged < -swipe && !currentExpanded) currentOnExpandedChange(true)
-                        },
-                    ) { _, dy -> dragged += dy }
+            Modifier.fillMaxWidth().draggable(
+                state = dragState,
+                orientation = Orientation.Vertical,
+                enabled = collapsible,
+                onDragStarted = { settle?.cancel() },
+                onDragStopped = { velocity ->
+                    val toggle = if (currentExpanded) {
+                        velocity > flingVelocity || (drag > commitDistance && velocity > -flingVelocity)
+                    } else {
+                        velocity < -flingVelocity || (drag < -commitDistance && velocity < flingVelocity)
+                    }
+                    if (toggle) currentOnExpandedChange(!currentExpanded)
+                    // Zelfde veer als de hoogte van het paneel, zodat beide samen landen.
+                    settle = launch {
+                        animate(drag, 0f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { value, _ -> drag = value }
+                    }
                 },
-            ),
+            ).navigationBarsPadding(),
         ) {
             if (collapsible) {
                 Box(
@@ -490,8 +529,18 @@ private fun BottomPanel(
                 transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120)) using SizeTransform(clip = true) },
                 label = "onderpaneel",
             ) { open ->
-                if (open) ExpandedPanel(ui, onClose, topPadding = if (collapsible) 0.dp else 16.dp) else CollapsedPanel(ui, onClose)
+                Box(
+                    Modifier.onSizeChanged { if (open) expandedHeight = it.height else collapsedHeight = it.height },
+                ) {
+                    if (open) ExpandedPanel(ui, onClose, topPadding = if (collapsible) 0.dp else 16.dp) else CollapsedPanel(ui, onClose)
+                }
             }
+            // Ruimte die erbij komt als het paneel omhoog wordt gesleept.
+            Box(
+                Modifier.fillMaxWidth().layout { _, constraints ->
+                    layout(constraints.maxWidth, (-drag).coerceAtLeast(0f).roundToInt()) {}
+                },
+            )
         }
     }
 }
@@ -677,8 +726,14 @@ private fun TripValue(label: String, value: String, modifier: Modifier = Modifie
 private val PASSED_GREY = Color(0xFF9AA59F) // = NavigationLayers.GREY
 /** Zoveel vakjes in de rij knooppunten. */
 private const val STRIP_SLOTS = 6
-/** Zo ver vegen klapt het paneel in of uit. */
-private val SWIPE_DP = 24.dp
+/** Zo ver slepen klapt het paneel bij loslaten in of uit. */
+private val DRAG_COMMIT_DP = 48.dp
+/** Zo snel vegen klapt het paneel om, ook als het nog maar een klein stukje is gesleept. */
+private val DRAG_FLING_DP = 700.dp
+/** Hoe ver het paneel vrij meebeweegt zolang de hoogte van de andere stand nog onbekend is. */
+private val DRAG_FALLBACK_TRAVEL_DP = 160.dp
+/** Voorbij het bereik beweegt het paneel nog maar zoveel mee met de vinger. */
+private const val DRAG_RESISTANCE = 0.3f
 
 /** Rond vlak met een pijl die [direction] graden met de klok mee vanaf boven wijst. */
 @Composable
