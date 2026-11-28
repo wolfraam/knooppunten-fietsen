@@ -49,7 +49,7 @@ private fun AppNavigation() {
     NavHost(navController = nav, startDestination = "routes") {
         composable("routes") {
             val vm: RouteListViewModel = viewModel(factory = viewModelFactory {
-                initializer { RouteListViewModel(dao, app.knooppunten, app.offlineMaps) }
+                initializer { RouteListViewModel(dao, app.knooppunten) }
             })
             RouteListScreen(
                 vm,
@@ -60,7 +60,6 @@ private fun AppNavigation() {
                     nav.navigate("route/$id")
                     nav.navigate("route/$id/knooppunten?nieuw=true")
                 },
-                onNavigate = { id -> nav.navigate("route/$id/navigeren") },
                 onSettings = { nav.navigate("instellingen") },
             )
         }

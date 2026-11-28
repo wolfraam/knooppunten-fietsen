@@ -15,38 +15,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -80,8 +68,6 @@ import nl.fietsknooppunt.data.RouteDao
 import nl.fietsknooppunt.data.RouteNames
 import nl.fietsknooppunt.navigation.RouteTrack
 import nl.fietsknooppunt.navigation.formatDistance
-import nl.fietsknooppunt.offline.OfflineMap
-import nl.fietsknooppunt.offline.OfflineMaps
 import kotlin.math.roundToInt
 
 /** Een route in de lijst; [track] is null zolang het netwerk laadt of als er geen knooppunten zijn. */
@@ -91,10 +77,7 @@ data class RouteSummary(
     /** Verandert als de route verandert; voor het kaartje. */
     val version: String,
     val count: Int,
-    val refs: List<String>,
     val track: RouteTrack?,
-    /** Vingerafdruk van de knooppunten; zie [OfflineMaps.nodesKey]. */
-    val nodesKey: String,
 )
 
 fun summarize(route: Route, network: KnooppuntNetwork?): RouteSummary = RouteSummary(
@@ -102,15 +85,12 @@ fun summarize(route: Route, network: KnooppuntNetwork?): RouteSummary = RouteSum
     name = route.name,
     version = "${route.id}-${route.updatedAt}",
     count = route.nodeIds.size,
-    refs = if (network == null) emptyList() else route.nodeIds.map { network[it]?.ref ?: "?" },
     track = network?.let { RouteTrack.build(it, route.nodeIds) },
-    nodesKey = OfflineMaps.nodesKey(route.nodeIds),
 )
 
 class RouteListViewModel(
     private val dao: RouteDao,
     knooppunten: KnooppuntRepository,
-    private val offlineMaps: OfflineMaps,
 ) : ViewModel() {
     val routes: StateFlow<List<RouteSummary>?> =
         combine(dao.observeAll(), flow { emit(null); emit(knooppunten.network()) }) { routes, network ->
@@ -123,18 +103,12 @@ class RouteListViewModel(
             onCreated(id)
         }
     }
-
-    /** Offline kaarten per route-id. */
-    val offline: StateFlow<Map<Long, OfflineMap>> = offlineMaps.maps
-
-    fun delete(id: Long) {
-        offlineMaps.delete(id)
-        viewModelScope.launch { dao.delete(id) }
-    }
-
-    fun deleteOfflineMap(id: Long) = offlineMaps.delete(id)
 }
 
+/**
+ * De routes als kaarten met alleen het kaartje, de naam, de afstand en het aantal knooppunten.
+ * Navigeren, GPX, de offline kaart en verwijderen zitten op het routescherm.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RouteListScreen(
@@ -142,15 +116,9 @@ fun RouteListScreen(
     onOpen: (Long) -> Unit,
     /** Nieuwe route aangemaakt: meteen knooppunten kiezen. */
     onCreated: (Long) -> Unit,
-    onNavigate: (Long) -> Unit,
     onSettings: () -> Unit,
 ) {
     val routes by viewModel.routes.collectAsStateWithLifecycle()
-    val offline by viewModel.offline.collectAsStateWithLifecycle()
-    val gpx = rememberGpxExport()
-    val download = rememberOfflineMapDownload()
-    val navigate = rememberNavigateStarter(onNavigate)
-    var confirmDelete by remember { mutableStateOf<RouteSummary?>(null) }
 
     Scaffold(
         topBar = {
@@ -181,127 +149,55 @@ fun RouteListScreen(
             else -> LazyColumn(
                 Modifier.fillMaxSize().padding(padding),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(list, key = { it.id }) { route ->
-                    RouteCard(
-                        route,
-                        offline = offline[route.id],
-                        onClick = { onOpen(route.id) },
-                        onNavigate = { navigate.start(route.id, offlineState(offline[route.id], route.nodesKey)) },
-                        onSaveGpx = { gpx.save(route.id) },
-                        onShareGpx = { gpx.share(route.id) },
-                        onDownloadMap = { download.start(route.id) },
-                        onDeleteMap = { viewModel.deleteOfflineMap(route.id) },
-                        onDelete = { confirmDelete = route },
-                    )
+                    RouteCard(route, onClick = { onOpen(route.id) })
                 }
             }
         }
     }
-
-    confirmDelete?.let { route ->
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            title = { Text("Route verwijderen?") },
-            text = { Text("\"${route.name}\" wordt definitief verwijderd.") },
-            confirmButton = {
-                TextButton(onClick = { confirmDelete = null; viewModel.delete(route.id) }) {
-                    Text("Verwijderen", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Annuleren") } },
-        )
-    }
 }
 
-private val THUMBNAIL_SIZE = 96.dp
+private val THUMBNAIL_HEIGHT = 136.dp
 
 @Composable
-private fun RouteCard(
-    route: RouteSummary,
-    offline: OfflineMap?,
-    onClick: () -> Unit,
-    onNavigate: () -> Unit,
-    onSaveGpx: () -> Unit,
-    onShareGpx: () -> Unit,
-    onDownloadMap: () -> Unit,
-    onDeleteMap: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val offlineState = offlineState(offline, route.nodesKey)
+private fun RouteCard(route: RouteSummary, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
-        Row(Modifier.padding(10.dp)) {
-            RouteThumbnail(route)
-            Column(Modifier.weight(1f).padding(start = 12.dp).height(THUMBNAIL_SIZE)) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Text(
-                        route.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(top = 2.dp),
-                    )
-                    RouteMenu(
-                        hasNodes = route.count > 0,
-                        offlineState = offlineState,
-                        onEdit = onClick,
-                        onSaveGpx = onSaveGpx,
-                        onShareGpx = onShareGpx,
-                        onDownloadMap = onDownloadMap,
-                        onDeleteMap = onDeleteMap,
-                        onDelete = onDelete,
-                        routeName = route.name,
-                    )
-                }
-                val track = route.track
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        when {
-                            route.count == 0 -> plain("Nog geen knooppunten")
-                            track == null -> plain(nodeCount(route.count))
-                            else -> buildAnnotatedString {
-                                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)) {
-                                    append(formatDistance(track.length))
-                                }
-                                append("  ·  ")
-                                append(nodeCount(route.count))
-                            }
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false).padding(end = 6.dp),
-                    )
-                    OfflineBadge(offline, offlineState)
-                }
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
-                    NodeChain(route.refs, Modifier.weight(1f).padding(bottom = 6.dp))
-                    if (route.count >= 2) {
-                        FilledTonalButton(
-                            onClick = onNavigate,
-                            contentPadding = PaddingValues(start = 10.dp, end = 14.dp),
-                            modifier = Modifier.height(36.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            ),
-                        ) {
-                            Icon(painterResource(R.drawable.ic_navigation), contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text(
-                                "Navigeren",
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.padding(start = 6.dp),
-                            )
+        RouteThumbnail(route)
+        Column(
+            Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                route.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val track = route.track
+            Text(
+                when {
+                    route.count == 0 -> plain("Nog geen knooppunten")
+                    track == null -> plain(nodeCount(route.count))
+                    else -> buildAnnotatedString {
+                        withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)) {
+                            append(formatDistance(track.length))
                         }
+                        append("  ·  ")
+                        append(nodeCount(route.count))
                     }
-                }
-            }
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -310,145 +206,26 @@ private fun plain(text: String) = buildAnnotatedString { append(text) }
 
 private fun nodeCount(n: Int) = "$n ${if (n == 1) "knooppunt" else "knooppunten"}"
 
-@Composable
-private fun RouteMenu(
-    hasNodes: Boolean,
-    offlineState: OfflineState,
-    routeName: String,
-    onEdit: () -> Unit,
-    onSaveGpx: () -> Unit,
-    onShareGpx: () -> Unit,
-    onDownloadMap: () -> Unit,
-    onDeleteMap: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }, modifier = Modifier.size(36.dp)) {
-            Icon(
-                painterResource(R.drawable.ic_more_vert),
-                contentDescription = "Meer acties voor $routeName",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text("Bewerken") },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_edit), contentDescription = null) },
-                onClick = { open = false; onEdit() },
-            )
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text("Opslaan als GPX") },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_download), contentDescription = null) },
-                enabled = hasNodes,
-                onClick = { open = false; onSaveGpx() },
-            )
-            DropdownMenuItem(
-                text = { Text("Delen als GPX") },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_share), contentDescription = null) },
-                enabled = hasNodes,
-                onClick = { open = false; onShareGpx() },
-            )
-            HorizontalDivider()
-            when (offlineState) {
-                OfflineState.NONE -> DropdownMenuItem(
-                    text = { Text("Kaart downloaden") },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_map), contentDescription = null) },
-                    enabled = hasNodes,
-                    onClick = { open = false; onDownloadMap() },
-                )
-                OfflineState.DOWNLOADING -> DropdownMenuItem(
-                    text = { Text("Kaartdownload stoppen") },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_close), contentDescription = null) },
-                    onClick = { open = false; onDeleteMap() },
-                )
-                OfflineState.READY, OfflineState.OUTDATED -> {
-                    if (offlineState == OfflineState.OUTDATED) {
-                        DropdownMenuItem(
-                            text = { Text("Kaart bijwerken") },
-                            leadingIcon = { Icon(painterResource(R.drawable.ic_sync), contentDescription = null) },
-                            enabled = hasNodes,
-                            onClick = { open = false; onDownloadMap() },
-                        )
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Offline kaart verwijderen") },
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_map), contentDescription = null) },
-                        onClick = { open = false; onDeleteMap() },
-                    )
-                }
-            }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text("Verwijderen", color = MaterialTheme.colorScheme.error) },
-                leadingIcon = {
-                    Icon(painterResource(R.drawable.ic_delete), contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                },
-                onClick = { open = false; onDelete() },
-            )
-        }
-    }
-}
-
-/** Kaartje van het traject op de achtergrondkaart; zonder knooppunten een leeg vlak. */
+/** Kaartje van het traject over de hele breedte van de kaart; zonder knooppunten een leeg vlak. */
 @Composable
 private fun RouteThumbnail(route: RouteSummary) {
     val context = LocalContext.current
     val density = LocalDensity.current.density
-    val px = (THUMBNAIL_SIZE.value * density).roundToInt()
-    val track = route.track
-    val image by produceState<ImageBitmap?>(null, route.version, track != null) {
-        if (track != null) value = context.app.thumbnails.get(route.version, track, px, px, density).asImageBitmap()
-    }
-    Box(
-        Modifier.size(THUMBNAIL_SIZE).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().height(THUMBNAIL_HEIGHT).background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
+        val w = (maxWidth.value * density).roundToInt()
+        val h = (THUMBNAIL_HEIGHT.value * density).roundToInt()
+        val track = route.track
+        val image by produceState<ImageBitmap?>(null, route.version, track != null, w) {
+            if (track != null && w > 0) value = context.app.thumbnails.get(route.version, track, w, h, density).asImageBitmap()
+        }
         val bitmap = image
         if (bitmap != null) {
             Image(bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else if (route.count == 0) {
             Icon(painterResource(R.drawable.ic_add), contentDescription = null, tint = MaterialTheme.colorScheme.outline)
-        }
-    }
-}
-
-/** Knooppuntnummers als bolletjes op één regel; wat niet past wordt "+N". */
-@Composable
-private fun NodeChain(refs: List<String>, modifier: Modifier = Modifier) {
-    if (refs.isEmpty()) {
-        Box(modifier)
-        return
-    }
-    BoxWithConstraints(modifier) {
-        val item = 26.dp
-        val gap = 4.dp
-        val more = 30.dp
-        val fits = ((maxWidth + gap) / (item + gap)).toInt()
-        val shown = if (refs.size <= fits) refs.size else (((maxWidth - more) + gap) / (item + gap)).toInt().coerceAtLeast(0)
-        Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
-            refs.take(shown).forEach { ref ->
-                Box(
-                    Modifier.size(item).background(MaterialTheme.colorScheme.primary, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        ref,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = if (ref.length >= 3) 9.sp else 11.sp,
-                        maxLines = 1,
-                    )
-                }
-            }
-            if (shown < refs.size) {
-                Text(
-                    "+${refs.size - shown}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
     }
 }
