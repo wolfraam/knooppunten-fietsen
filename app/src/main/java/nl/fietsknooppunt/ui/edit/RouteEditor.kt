@@ -2,12 +2,9 @@ package nl.fietsknooppunt.ui.edit
 
 import nl.fietsknooppunt.data.RoutePoint
 
-/**
- * Zoekt de kortste route over het netwerk van `from` naar `to`, inclusief beide uiteinden,
- * zonder langs de knooppunten in `avoid` te gaan; null als er geen route is.
- */
+/** Zoekt de kortste route over het netwerk van `from` naar `to`, inclusief beide uiteinden; null als er geen route is. */
 fun interface Router {
-    fun route(from: Long, to: Long, avoid: Set<Long>): List<Long>?
+    fun route(from: Long, to: Long): List<Long>?
 }
 
 /**
@@ -84,12 +81,6 @@ sealed interface AddResult {
     data object SameAsNeighbour : AddResult
 }
 
-/**
- * @param rerouted een automatisch punt is verwijderd en de route loopt nu om.
- * @param noDetour een automatisch punt is verwijderd, maar er is geen andere route; de lijn loopt daar nu recht.
- */
-data class RemoveResult(val state: EditState, val rerouted: Boolean = false, val noDetour: Boolean = false)
-
 object RouteEditor {
     private const val MAX_HISTORY = 50
 
@@ -129,30 +120,18 @@ object RouteEditor {
     }
 
     /**
-     * Verwijdert het punt op [index]. Een zelfgekozen punt verdwijnt samen met de automatische
-     * punten eromheen, en het gat wordt opnieuw ingevuld. Een automatisch punt wordt vermeden:
-     * de route tussen de omliggende zelfgekozen punten wordt opnieuw berekend zonder dat knooppunt.
+     * Verwijdert het zelfgekozen punt op [index], samen met de automatische punten eromheen; het gat
+     * wordt opnieuw ingevuld. Automatische punten zelf zijn niet los te verwijderen.
      */
-    fun remove(state: EditState, index: Int, router: Router? = null): RemoveResult {
+    fun remove(state: EditState, index: Int, router: Router? = null): EditState {
         val route = state.route
-        // Al gefietst: ligt vast.
-        if (index !in route.indices || index < state.locked) return RemoveResult(state)
-        val point = route[index]
+        // Al gefietst: ligt vast. Een tussenpunt volgt uit de zelfgekozen punten eromheen.
+        if (index !in route.indices || index < state.locked || route[index].auto) return state
         val p = route.manualBefore(index, state.pinned)
         val q = route.manualFrom(index + 1, state.pinned)
         val prev = route.getOrNull(p)?.id
         val next = route.getOrNull(q)?.id
-        var rerouted = false
-        var noDetour = false
-        val segment: List<RoutePoint> = when {
-            prev == null || next == null -> emptyList()
-            !point.auto -> fill(router, prev, next).orEmpty()
-            else -> {
-                val detour = if (router == null) null else fill(router, prev, next, avoid = setOf(point.id))
-                if (detour != null) rerouted = true else noDetour = true
-                detour ?: route.subList(p + 1, q).filterIndexed { i, _ -> p + 1 + i != index }
-            }
-        }
+        val segment: List<RoutePoint> = if (prev == null || next == null) emptyList() else fill(router, prev, next).orEmpty()
         val newRoute = route.subList(0, p + 1) + segment + route.subList(q, route.size)
 
         // De invoegpositie schuift mee; lag hij in het vervangen stuk, dan komt hij direct na het vorige punt.
@@ -165,11 +144,7 @@ object RouteEditor {
             }
         }
         if (insertAt != null && insertAt >= newRoute.size) insertAt = null
-        return RemoveResult(
-            state.copy(route = newRoute, insertAt = insertAt, history = state.pushHistory(), lastAdded = null),
-            rerouted = rerouted,
-            noDetour = noDetour,
-        )
+        return state.copy(route = newRoute, insertAt = insertAt, history = state.pushHistory(), lastAdded = null)
     }
 
     /** Tussenvoegen direct na het zelfgekozen punt op [index] (en de automatische punten erna). */
@@ -196,9 +171,9 @@ object RouteEditor {
     }
 
     /** De automatische punten tussen [a] en [b]; leeg zonder [router], null als er geen route is. */
-    private fun fill(router: Router?, a: Long, b: Long, avoid: Set<Long> = emptySet()): List<RoutePoint>? {
+    private fun fill(router: Router?, a: Long, b: Long): List<RoutePoint>? {
         if (router == null) return emptyList()
-        val r = router.route(a, b, avoid) ?: return null
+        val r = router.route(a, b) ?: return null
         return if (r.size <= 2) emptyList() else r.subList(1, r.size - 1).map { RoutePoint(it, auto = true) }
     }
 

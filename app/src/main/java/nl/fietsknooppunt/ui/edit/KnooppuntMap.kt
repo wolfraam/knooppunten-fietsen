@@ -38,7 +38,9 @@ import org.maplibre.android.maps.Style
 import kotlin.math.min
 
 /** Verzoek om de kaart op een knooppunt te centreren; [nonce] maakt herhaalde verzoeken uniek. */
-data class FocusRequest(val knooppunt: Knooppunt, val nonce: Long = System.nanoTime())
+data class FocusRequest(val knooppunten: List<Knooppunt>, val nonce: Long = System.nanoTime()) {
+    constructor(knooppunt: Knooppunt) : this(listOf(knooppunt))
+}
 
 /** Speld op een gezochte plaats; een nieuw verzoek ([nonce]) laat de kaart er ook heen gaan. */
 data class PinRequest(val place: Place, val nonce: Long = System.nanoTime())
@@ -185,7 +187,20 @@ fun KnooppuntMap(
 
     LaunchedEffect(map, focus) {
         val m = map ?: return@LaunchedEffect
-        val k = focus?.knooppunt ?: return@LaunchedEffect
+        val ks = focus?.knooppunten.orEmpty()
+        if (ks.isEmpty()) return@LaunchedEffect
+        if (ks.size > 1) {
+            // Meerdere knooppunten (een rij tussenpunten): allemaal in beeld, maar niet verder ingezoomd dan bij één.
+            val bounds = LatLngBounds.Builder().includes(ks.map { LatLng(it.lat, it.lon) }).build()
+            val pad = (min(mapView.width, mapView.height) * 0.15).toInt()
+            val camera = m.getCameraForLatLngBounds(bounds, intArrayOf(pad, pad, pad, pad))
+            if (camera?.target != null) {
+                val zoom = camera.zoom.coerceAtMost(maxOf(DETAIL_ZOOM, m.cameraPosition.zoom))
+                m.animateCamera(CameraUpdateFactory.newLatLngZoom(camera.target!!, zoom))
+                return@LaunchedEffect
+            }
+        }
+        val k = ks.first()
         val target = LatLng(k.lat, k.lon)
         val update = if (m.cameraPosition.zoom < EditMapLayers.MIN_ZOOM_NETWORK) {
             CameraUpdateFactory.newLatLngZoom(target, DETAIL_ZOOM)

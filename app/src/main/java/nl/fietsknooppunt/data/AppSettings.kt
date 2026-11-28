@@ -111,15 +111,6 @@ class AppSettings(context: Context) {
                 .apply()
         }
 
-    private val _legendExpanded = MutableStateFlow(prefs.getBoolean(KEY_LEGEND, true))
-    /** Legenda op de bewerkkaart uitgeklapt; eerst wel, tot de gebruiker hem inklapt. */
-    val legendExpanded: StateFlow<Boolean> = _legendExpanded.asStateFlow()
-
-    fun setLegendExpanded(expanded: Boolean) {
-        prefs.edit().putBoolean(KEY_LEGEND, expanded).apply()
-        _legendExpanded.value = expanded
-    }
-
     /** Deel van de hoogte dat de kaart krijgt op het bewerkscherm (de rest is de lijst). */
     var editMapFraction: Float
         get() = prefs.getFloat(KEY_MAP_FRACTION, DEFAULT_MAP_FRACTION)
@@ -140,7 +131,6 @@ class AppSettings(context: Context) {
         private const val KEY_AREA_LAT = "bewerkkaart_lat"
         private const val KEY_AREA_LON = "bewerkkaart_lon"
         private const val KEY_AREA_ZOOM = "bewerkkaart_zoom"
-        private const val KEY_LEGEND = "legenda_open"
         private const val KEY_MAP_FRACTION = "bewerkkaart_hoogte"
         private const val KEY_ASK_OFFLINE = "vraag_offline_kaart"
         private const val KEY_MODE = "navigatiemodus"

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -67,6 +68,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -96,9 +99,7 @@ private sealed interface TimelineRow {
     data object BeforeStart : TimelineRow { override val key = "voor-start" }
 
     /**
-     * @param auto automatisch ingevuld tussenpunt in plaats van zelf gekozen.
-     * @param canInsertAfter toon "Hierna invoegen" (zelfgekozen punt, niet het laatste, en niet al aan het tussenvoegen).
-     * @param passed tijdens het navigeren al gefietst: grijs en vast.
+     * Een zelfgekozen knooppunt.
      * @param next tijdens het navigeren het volgende knooppunt.
      */
     data class Point(
@@ -107,21 +108,31 @@ private sealed interface TimelineRow {
         val ref: String,
         val sub: String?,
         val highlighted: Boolean,
-        val auto: Boolean,
-        val canInsertAfter: Boolean,
-        val passed: Boolean = false,
         val next: Boolean = false,
     ) : TimelineRow {
         override val key = "p$index"
     }
 
     /**
-     * Tijdens het navigeren: de grens tussen wat je gefietst hebt en wat er komt.
-     * @param insertAfter tussenvoegen direct na het laatste gefietste punt (null: kan nu niet).
+     * De automatisch ingevulde tussenpunten tussen twee knooppunten, samen in één regel.
+     * @param points leeg: de twee liggen direct naast elkaar ("Geen tussenpunten").
+     * @param insertAfter tussenvoegen na het punt met deze index (null: kan nu niet, er wordt al tussengevoegd).
+     * @param nextId tijdens het navigeren het tussenpunt waar je nu heen fietst.
      */
-    data class Here(val insertAfter: Int?) : TimelineRow {
-        override val key = "hier"
+    data class Gap(
+        val from: Int,
+        val points: List<Via>,
+        val insertAfter: Int?,
+        val nextId: Long? = null,
+        val nextSub: String? = null,
+    ) : TimelineRow {
+        override val key = "t$from"
     }
+
+    data class Via(val id: Long, val ref: String)
+
+    /** Tijdens het navigeren: waar je nu bent. Wat je al gefietst hebt staat niet meer in de lijst. */
+    data object Here : TimelineRow { override val key = "hier" }
 
     /** De plek waar het volgende knooppunt komt: achteraan (groen) of tussengevoegd (oranje). */
     data class Slot(val inserting: Boolean, val title: String, val sub: String) : TimelineRow {
@@ -129,8 +140,8 @@ private sealed interface TimelineRow {
     }
 }
 
-/** Welke helften van de tijdlijnlijn getekend worden, en of ze bij het gefietste deel horen (grijs). */
-private data class Lines(val top: Boolean, val bottom: Boolean, val passedTop: Boolean = false, val passedBottom: Boolean = false)
+/** Welke helften van de tijdlijnlijn getekend worden. */
+private data class Lines(val top: Boolean, val bottom: Boolean)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -227,6 +238,8 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: (discarded: Boolean) 
             val settings = context.app.settings
             var mapFraction by rememberSaveable { mutableFloatStateOf(settings.editMapFraction) }
             var splitHeight by remember { mutableIntStateOf(0) }
+            // Begint altijd ingeklapt; open blijft hij alleen zolang je op dit scherm bent.
+            var legendExpanded by rememberSaveable { mutableStateOf(false) }
             Column(Modifier.fillMaxSize().padding(padding).onSizeChanged { splitHeight = it.height }) {
                 Box(Modifier.fillMaxWidth().weight(mapFraction).clipToBounds()) {
                     KnooppuntMap(
@@ -274,8 +287,8 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: (discarded: Boolean) 
                         }
                         MapLegend(
                             zoomedOut = zoom < EditMapLayers.MIN_ZOOM_NETWORK,
-                            expanded = settings.legendExpanded.collectAsStateWithLifecycle().value,
-                            onExpandedChange = settings::setLegendExpanded,
+                            expanded = legendExpanded,
+                            onExpandedChange = { legendExpanded = it },
                         )
                     }
                     Column(
@@ -323,12 +336,10 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: (discarded: Boolean) 
                         val manual = ui.edit.route.count { !it.auto }
                         val hint = when {
                             ui.edit.inserting -> "Tik een knooppunt op de kaart; het komt op de oranje plek."
-                            ui.edit.locked > 0 -> "Wat je al gefietst hebt ligt vast. Nieuwe knooppunten komen achteraan; " +
-                                "ergens tussen? Tik op Hier invoegen of Hierna invoegen."
                             n == 0 -> "Tik op de kaart het knooppunt waar je begint."
-                            manual < 2 -> "Tik nu je bestemming, of een knooppunt waar je langs wilt. " +
+                            manual < 2 && ui.edit.locked == 0 -> "Tik nu je bestemming, of een knooppunt waar je langs wilt. " +
                                 "De knooppunten ertussen vult de app zelf in."
-                            else -> "Nieuwe knooppunten komen achteraan. Ergens tussen? Tik op Hierna invoegen."
+                            else -> "Nieuwe knooppunten komen achteraan. Ergens tussen? Tik op Tussenvoegen."
                         }
                         Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -340,7 +351,10 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: (discarded: Boolean) 
                         onInsertAtStart = viewModel::insertAtStart,
                         onCancelInsert = viewModel::cancelInsert,
                         onRemove = viewModel::remove,
-                        onShow = { id -> network[id]?.let { focus = FocusRequest(it) } },
+                        onShow = { ids ->
+                            val ks = ids.mapNotNull { network[it] }
+                            if (ks.isNotEmpty()) focus = FocusRequest(ks)
+                        },
                         modifier = Modifier.fillMaxWidth().weight(1f),
                     )
                 }
@@ -396,8 +410,8 @@ private fun InstructionBanner(edit: EditState, place: String, onCancel: () -> Un
 }
 
 /**
- * Legenda van de kaart. Uitgeklapt bij het eerste gebruik; ingeklapt blijft er een knopje over
- * (de keuze wordt onthouden). Uitgezoomd staat er altijd bij dat een tik op de kaart inzoomt.
+ * Legenda van de kaart. Ingeklapt is het een knopje; het scherm begint altijd ingeklapt.
+ * Uitgezoomd staat er altijd bij dat een tik op de kaart inzoomt.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -514,6 +528,10 @@ private fun SplitHandle(mapFraction: Float, onDrag: (Float) -> Unit, onSet: (Flo
 private fun nextPointId(ui: EditNodesUiState): Long? =
     if (ui.nav == null || ui.edit.locked <= 0) null else ui.edit.points.getOrNull(ui.edit.locked)
 
+/**
+ * De regels van de tijdlijn: de zelfgekozen knooppunten, met daartussen telkens één regel voor de
+ * tussenpunten. Tijdens het navigeren begint de lijst bij "Je bent hier"; wat gefietst is ligt vast.
+ */
 private fun buildRows(state: EditState, nav: EditNavState?, refOf: (Long) -> String): List<TimelineRow> {
     val route = state.route
     val n = route.size
@@ -521,10 +539,10 @@ private fun buildRows(state: EditState, nav: EditNavState?, refOf: (Long) -> Str
     val locked = state.locked.coerceAtMost(n)
     val before = state.anchorBeforeIndex
     val after = state.anchorAfterIndex
-    val lastManual = route.indexOfLast { !it.auto }
     val rows = ArrayList<TimelineRow>()
     // Tussenpunten tussen de twee buren worden bij invoegen opnieuw berekend: die gaan op in de plek.
     val replaced = ArrayList<String>()
+    var slotAdded = false
 
     fun slot(): TimelineRow.Slot = if (inserting) {
         val sub = buildString {
@@ -546,47 +564,49 @@ private fun buildRows(state: EditState, nav: EditNavState?, refOf: (Long) -> Str
 
     // Vóór de start invoegen kan niet meer als je al onderweg bent.
     if (!inserting && n > 0 && locked == 0) rows.add(TimelineRow.BeforeStart)
-    val here = TimelineRow.Here(insertAfter = if (!inserting && locked < n) locked - 1 else null)
-    for (i in 0 until n) {
-        if (locked > 0 && i == locked) rows.add(here)
-        if (inserting && i == after) rows.add(slot())
-        val p = route[i]
-        if (inserting && p.auto && i in (before + 1) until after) {
-            replaced.add(refOf(p.id))
-            continue
+    if (locked > 0) rows.add(TimelineRow.Here)
+    // Het punt waar het komende stuk op aansluit: het laatste gefietste, of -1 aan het begin.
+    var anchor = locked - 1
+    var i = locked
+    while (true) {
+        var j = i
+        while (j < n && route[j].auto) j++
+        if (inserting && !slotAdded && anchor == before && j == after) {
+            (i until j).mapTo(replaced) { refOf(route[it].id) }
+            rows.add(slot())
+            slotAdded = true
+        } else if (anchor >= 0 && j < n) {
+            val next = if (nav != null && locked > 0 && locked in i until j) route[locked].id else null
+            rows.add(
+                TimelineRow.Gap(
+                    from = i,
+                    points = (i until j).map { TimelineRow.Via(route[it].id, refOf(route[it].id)) },
+                    insertAfter = if (inserting) null else anchor,
+                    nextId = next,
+                    nextSub = next?.let { id -> nextText(refOf(id), nav) },
+                ),
+            )
         }
-        val ref = refOf(p.id)
-        val passed = i < locked
-        val next = nav != null && locked > 0 && i == locked
+        if (j >= n) break
+        val ref = refOf(route[j].id)
+        val next = nav != null && locked > 0 && j == locked
         val sub = when {
-            passed && i == 0 -> "Start · gehad"
-            passed -> "Gehad"
-            next && nav != null && nav.nextRef == ref -> "Volgende · over ${formatDistance(nav.distanceToNext)}"
-            next -> "Volgende"
-            i == 0 -> "Start"
-            i == n - 1 -> "Einde"
-            p.auto -> "Tussenpunt"
+            next -> "Volgende" + (nextText(ref, nav)?.let { " · $it" } ?: "")
+            j == 0 -> "Start"
+            j == n - 1 -> "Einde"
             else -> null
         }
-        rows.add(
-            TimelineRow.Point(
-                index = i,
-                id = p.id,
-                ref = ref,
-                sub = sub,
-                highlighted = state.lastAdded == i,
-                auto = p.auto,
-                canInsertAfter = !inserting && !p.auto && i < lastManual && !passed,
-                passed = passed,
-                next = next,
-            ),
-        )
+        rows.add(TimelineRow.Point(index = j, id = route[j].id, ref = ref, sub = sub, highlighted = state.lastAdded == j, next = next))
+        anchor = j
+        i = j + 1
     }
-    // Alles gefietst (bij het laatste knooppunt): de grens staat onderaan.
-    if (locked > 0 && locked == n) rows.add(here)
-    if (!inserting || after >= n) rows.add(slot())
+    if (!slotAdded) rows.add(slot())
     return rows
 }
+
+/** "over 600 m" als [ref] het knooppunt is waar de navigatie nu heen gaat. */
+private fun nextText(ref: String, nav: EditNavState?): String? =
+    if (nav != null && nav.nextRef == ref) "over ${formatDistance(nav.distanceToNext)}" else null
 
 @Composable
 private fun Timeline(
@@ -597,7 +617,7 @@ private fun Timeline(
     onInsertAtStart: () -> Unit,
     onCancelInsert: () -> Unit,
     onRemove: (Int) -> Unit,
-    onShow: (Long) -> Unit,
+    onShow: (List<Long>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val rows = remember(state, nav, refOf) { buildRows(state, nav, refOf) }
@@ -626,21 +646,16 @@ private fun Timeline(
 
     LazyColumn(modifier = modifier, state = listState, contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 16.dp)) {
         items(rows.size, key = { rows[it].key }) { k ->
-            val lines = Lines(
-                top = k in (first + 1)..last,
-                bottom = k in first until last,
-                passedTop = k <= hereRow,
-                passedBottom = k < hereRow,
-            )
+            val lines = Lines(top = k in (first + 1)..last, bottom = k in first until last)
             when (val row = rows[k]) {
                 TimelineRow.BeforeStart -> BeforeStartRow(onClick = onInsertAtStart)
-                is TimelineRow.Here -> HereRow(row, lines, onInsert = { row.insertAfter?.let(onInsertAfter) })
-                is TimelineRow.Point -> PointRow(
+                TimelineRow.Here -> HereRow(lines)
+                is TimelineRow.Point -> PointRow(row, lines, onRemove = { onRemove(row.index) }, onShow = { onShow(listOf(row.id)) })
+                is TimelineRow.Gap -> GapRow(
                     row,
                     lines,
-                    onInsertAfter = { onInsertAfter(row.index) },
-                    onRemove = { onRemove(row.index) },
-                    onShow = { onShow(row.id) },
+                    onInsert = { row.insertAfter?.let(onInsertAfter) },
+                    onShow = { onShow(row.points.map { it.id }) },
                 )
                 is TimelineRow.Slot -> SlotRow(row, lines, onCancel = onCancelInsert)
             }
@@ -652,8 +667,8 @@ private fun Timeline(
 private fun Modifier.timelineLines(lines: Lines): Modifier = drawBehind {
     val x = 22.dp.toPx()
     val w = 2.dp.toPx()
-    if (lines.top) drawLine(if (lines.passedTop) PassedLine else TimelineLine, Offset(x, 0f), Offset(x, size.height / 2), w)
-    if (lines.bottom) drawLine(if (lines.passedBottom) PassedLine else TimelineLine, Offset(x, size.height / 2), Offset(x, size.height), w)
+    if (lines.top) drawLine(TimelineLine, Offset(x, 0f), Offset(x, size.height / 2), w)
+    if (lines.bottom) drawLine(TimelineLine, Offset(x, size.height / 2), Offset(x, size.height), w)
 }
 
 @Composable
@@ -666,10 +681,11 @@ private fun BeforeStartRow(onClick: () -> Unit) {
 }
 
 @Composable
-private fun PointRow(row: TimelineRow.Point, lines: Lines, onInsertAfter: () -> Unit, onRemove: () -> Unit, onShow: () -> Unit) {
+private fun PointRow(row: TimelineRow.Point, lines: Lines, onRemove: () -> Unit, onShow: () -> Unit) {
     val bg = if (row.highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+    val primary = MaterialTheme.colorScheme.primary
     Row(
-        Modifier.fillMaxWidth().height(if (row.auto) 44.dp else 52.dp).background(bg, RoundedCornerShape(14.dp)),
+        Modifier.fillMaxWidth().height(52.dp).background(bg, RoundedCornerShape(14.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -677,119 +693,163 @@ private fun PointRow(row: TimelineRow.Point, lines: Lines, onInsertAfter: () -> 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.width(44.dp).fillMaxHeight().timelineLines(lines), contentAlignment = Alignment.Center) {
-                val primary = MaterialTheme.colorScheme.primary
-                if (row.passed || row.next) {
-                    // Zoals bij het navigeren: gefietst grijs, het volgende een wit bordje met groene rand.
-                    val size = if (row.auto) 28.dp else 36.dp
-                    Box(
-                        Modifier.size(size)
-                            .background(if (row.passed) PassedGrey else Color.White, CircleShape)
-                            .then(if (row.next) Modifier.border(3.dp, primary, CircleShape) else Modifier),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            row.ref,
-                            color = if (row.passed) Color.White else primary,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = if (row.auto) 12.sp else 15.sp,
-                        )
-                    }
-                } else if (row.auto) {
-                    // Automatisch tussenpunt: kleiner en licht, zodat de zelfgekozen punten opvallen.
-                    Box(
-                        Modifier.size(28.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape)
-                            .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(row.ref, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                } else {
-                    Box(
-                        Modifier.size(36.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(row.ref, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    }
+                // Het volgende knooppunt zoals bij het navigeren: een wit bordje met groene rand.
+                Box(
+                    Modifier.size(36.dp)
+                        .background(if (row.next) Color.White else primary, CircleShape)
+                        .then(if (row.next) Modifier.border(3.dp, primary, CircleShape) else Modifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(row.ref, color = if (row.next) primary else MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    "Knooppunt ${row.ref}",
-                    style = if (row.auto || row.passed) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium,
-                    color = if (row.auto || row.passed) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text("Knooppunt ${row.ref}", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (row.sub != null) {
                     Text(
                         row.sub,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (row.next) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (row.next) primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (row.next) FontWeight.Medium else null,
                         maxLines = 1,
                     )
                 }
             }
         }
-        if (row.canInsertAfter) {
-            Surface(
-                onClick = onInsertAfter,
-                shape = RoundedCornerShape(18.dp),
-                color = OrangeContainer,
-                border = BorderStroke(1.dp, Orange.copy(alpha = 0.35f)),
-                modifier = Modifier.height(36.dp).semantics { contentDescription = "Hierna invoegen, na knooppunt ${row.ref}" },
-            ) {
-                Row(
-                    Modifier.padding(start = 8.dp, end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(painterResource(R.drawable.ic_insert_below), contentDescription = null, tint = OnOrangeContainer, modifier = Modifier.size(16.dp))
-                    Text("Hierna invoegen", style = MaterialTheme.typography.labelMedium, color = OnOrangeContainer, maxLines = 1)
+        IconButton(onClick = onRemove) {
+            Icon(
+                painterResource(R.drawable.ic_delete),
+                contentDescription = "Verwijder knooppunt ${row.ref}, stap ${row.index + 1}",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * De tussenpunten tussen twee knooppunten in één regel ("Via 21 87"), met rechts Tussenvoegen.
+ * Tikken laat ze allemaal op de kaart zien.
+ */
+@Composable
+private fun GapRow(row: TimelineRow.Gap, lines: Lines, onInsert: () -> Unit, onShow: () -> Unit) {
+    val n = row.points.size
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+        val content = Modifier.weight(1f).fillMaxHeight()
+        Row(
+            if (n == 0) content else content.clickable(onClickLabel = "Toon op kaart", onClick = onShow).semantics(mergeDescendants = true) {
+                contentDescription = (if (n == 1) "1 tussenpunt: " else "$n tussenpunten: ") + row.points.joinToString(", ") { it.ref }
+            },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.width(44.dp).fillMaxHeight().timelineLines(lines), contentAlignment = Alignment.Center) {
+                if (n > 0) {
+                    Box(Modifier.size(12.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape).border(1.5.dp, primary, CircleShape))
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            if (n == 0) {
+                Text("Geen tussenpunten", style = MaterialTheme.typography.bodyMedium, color = muted, modifier = Modifier.weight(1f))
+            } else {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Via", style = MaterialTheme.typography.bodyMedium, color = muted)
+                        Spacer(Modifier.width(4.dp))
+                        ViaBadges(row.points, row.nextId, Modifier.weight(1f))
+                    }
+                    Text(
+                        row.nextSub?.let { "Volgende ${row.points.first { p -> p.id == row.nextId }.ref} · $it" }
+                            ?: if (n == 1) "1 tussenpunt" else "$n tussenpunten",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (row.nextSub != null) primary else muted,
+                        fontWeight = if (row.nextSub != null) FontWeight.Medium else null,
+                        maxLines = 1,
+                    )
                 }
             }
         }
-        if (row.passed) {
-            // Gefietst: daar valt niets meer aan te veranderen.
-        } else if (row.auto) {
-            // Een tussenpunt verwijderen betekent: eromheen fietsen. Daarom een ander knopje dan de prullenbak.
-            Surface(
-                onClick = onRemove,
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.padding(end = 6.dp).height(36.dp)
-                    .semantics { contentDescription = "Vermijd knooppunt ${row.ref}: route loopt eromheen" },
-            ) {
-                Row(
-                    Modifier.padding(start = 8.dp, end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        painterResource(R.drawable.ic_avoid),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text("Vermijden", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                }
+        if (row.insertAfter != null) InsertButton(onClick = onInsert, modifier = Modifier.padding(start = 8.dp, end = 6.dp))
+    }
+}
+
+/** De tussenpunten als kleine bolletjes, zoals op de kaart; wat niet past wordt "+3". */
+@Composable
+private fun ViaBadges(points: List<TimelineRow.Via>, nextId: Long?, modifier: Modifier = Modifier) {
+    SubcomposeLayout(modifier) { constraints ->
+        val gap = 4.dp.roundToPx()
+        val free = constraints.copy(minWidth = 0, minHeight = 0)
+        val badges = subcompose("bolletjes") { points.forEach { ViaBadge(it.ref, next = it.id == nextId) } }.map { it.measure(free) }
+        val total = badges.sumOf { it.width } + gap * (badges.size - 1).coerceAtLeast(0)
+        var shown = badges.size
+        var more: Placeable? = null
+        if (total > constraints.maxWidth) {
+            // Zoveel bolletjes als passen naast een "+N".
+            val room = constraints.maxWidth - subcompose("ruimte") { ViaMore(points.size) }.single().measure(free).width - gap
+            var used = 0
+            shown = 0
+            while (shown < badges.size && used + badges[shown].width <= room) {
+                used += badges[shown].width + gap
+                shown++
             }
-        } else {
-            IconButton(onClick = onRemove) {
-                Icon(
-                    painterResource(R.drawable.ic_delete),
-                    contentDescription = "Verwijder knooppunt ${row.ref}, stap ${row.index + 1}",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            more = subcompose("meer") { ViaMore(points.size - shown) }.single().measure(free)
+        }
+        val visible = badges.take(shown) + listOfNotNull(more)
+        val height = visible.maxOfOrNull { it.height } ?: 0
+        layout(constraints.maxWidth, height) {
+            var x = 0
+            visible.forEach {
+                it.placeRelative(x, (height - it.height) / 2)
+                x += it.width + gap
             }
         }
     }
 }
 
-/** "Je bent hier" tussen gefietst en komend, met tussenvoegen direct na het laatste gefietste punt. */
 @Composable
-private fun HereRow(row: TimelineRow.Here, lines: Lines, onInsert: () -> Unit) {
+private fun ViaBadge(ref: String, next: Boolean) {
+    val primary = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier.height(20.dp).widthIn(min = 22.dp)
+            .background(if (next) Color.White else MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp))
+            .border(if (next) 2.dp else 1.5.dp, primary, RoundedCornerShape(10.dp))
+            .padding(horizontal = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(ref, color = if (next) primary else MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 11.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ViaMore(count: Int) {
+    Text("+$count", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+}
+
+/** Oranje knop: het volgende knooppunt hier tussenvoegen. */
+@Composable
+private fun InsertButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = OrangeContainer,
+        border = BorderStroke(1.dp, Orange.copy(alpha = 0.35f)),
+        modifier = modifier.height(36.dp),
+    ) {
+        Row(
+            Modifier.padding(start = 8.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(painterResource(R.drawable.ic_insert_below), contentDescription = null, tint = OnOrangeContainer, modifier = Modifier.size(16.dp))
+            Text("Tussenvoegen", style = MaterialTheme.typography.labelMedium, color = OnOrangeContainer, maxLines = 1)
+        }
+    }
+}
+
+/** "Je bent hier": de eerste regel tijdens het navigeren. */
+@Composable
+private fun HereRow(lines: Lines) {
     val ink = MaterialTheme.colorScheme.onSurface
     Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(44.dp).fillMaxHeight().timelineLines(lines), contentAlignment = Alignment.Center) {
@@ -801,26 +861,7 @@ private fun HereRow(row: TimelineRow.Here, lines: Lines, onInsert: () -> Unit) {
             }
         }
         Spacer(Modifier.width(12.dp))
-        Text("Je bent hier", style = MaterialTheme.typography.labelLarge, color = ink, modifier = Modifier.weight(1f))
-        if (row.insertAfter != null) {
-            Surface(
-                onClick = onInsert,
-                shape = RoundedCornerShape(18.dp),
-                color = OrangeContainer,
-                border = BorderStroke(1.dp, Orange.copy(alpha = 0.35f)),
-                modifier = Modifier.padding(end = 6.dp).height(36.dp)
-                    .semantics { contentDescription = "Hier invoegen, vóór het volgende knooppunt" },
-            ) {
-                Row(
-                    Modifier.padding(start = 8.dp, end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(painterResource(R.drawable.ic_insert_below), contentDescription = null, tint = OnOrangeContainer, modifier = Modifier.size(16.dp))
-                    Text("Hier invoegen", style = MaterialTheme.typography.labelMedium, color = OnOrangeContainer, maxLines = 1)
-                }
-            }
-        }
+        Text("Je bent hier", style = MaterialTheme.typography.labelLarge, color = ink)
     }
 }
 
@@ -844,11 +885,6 @@ private fun NextNodeChip(ref: String, distance: Double) {
         }
     }
 }
-
-/** Gefietst, zoals bij het navigeren. */
-private val PassedGrey = Color(0xFF9AA59F)
-/** De tijdlijnlijn langs wat je gefietst hebt. */
-private val PassedLine = Color(0xFFC3CAC5)
 
 @Composable
 private fun SlotRow(row: TimelineRow.Slot, lines: Lines, onCancel: () -> Unit) {

@@ -34,7 +34,7 @@ class RouteEditorTest {
             "E,10,20", "E,20,30", "E,30,40", "E,40,50", "E,30,35", "E,35,45", "E,45,50",
         )
     )
-    private val router = Router { a, b, avoid -> network.shortestRoute(a, b, avoid) }
+    private val router = Router { a, b -> network.shortestRoute(a, b) }
 
     private fun tenToFifty(): EditState {
         val s = added(RouteEditor.add(added(RouteEditor.add(EditState(), 10, router)), 50, router))
@@ -107,23 +107,17 @@ class RouteEditorTest {
     fun removingChosenPointRecomputesStretch() {
         val s = added(RouteEditor.add(RouteEditor.setInsertPosition(tenToFifty(), 3), 35, router))
         val r = RouteEditor.remove(s, 3, router)
-        assertEquals(listOf(10L, 20L, 30L, 40L, 50L), r.state.points)
-        assertEquals(listOf(20L, 30L, 40L), r.state.autoIds)
+        assertEquals(listOf(10L, 20L, 30L, 40L, 50L), r.points)
+        assertEquals(listOf(20L, 30L, 40L), r.autoIds)
         // Eerste of laatste punt weg: de automatische punten ernaast gaan mee.
-        assertEquals(listOf(50L), RouteEditor.remove(tenToFifty(), 0, router).state.points)
-        assertEquals(listOf(10L), RouteEditor.remove(tenToFifty(), 4, router).state.points)
+        assertEquals(listOf(50L), RouteEditor.remove(tenToFifty(), 0, router).points)
+        assertEquals(listOf(10L), RouteEditor.remove(tenToFifty(), 4, router).points)
     }
 
     @Test
-    fun removingAutomaticPointAvoidsIt() {
-        val r = RouteEditor.remove(tenToFifty(), 3, router)
-        assertTrue(r.rerouted)
-        assertEquals(listOf(10L, 20L, 30L, 35L, 45L, 50L), r.state.points)
-        assertEquals(listOf(20L, 30L, 35L, 45L), r.state.autoIds)
-        // 20 is onmisbaar: dan alleen dat punt weg.
-        val r2 = RouteEditor.remove(tenToFifty(), 1, router)
-        assertTrue(r2.noDetour)
-        assertEquals(listOf(10L, 30L, 40L, 50L), r2.state.points)
+    fun automaticPointCannotBeRemoved() {
+        val s = tenToFifty()
+        assertEquals(s, RouteEditor.remove(s, 3, router))
     }
 
     @Test
@@ -143,18 +137,18 @@ class RouteEditorTest {
     @Test
     fun removeShiftsInsertPosition() {
         val start = RouteEditor.setInsertPosition(manual(1, 2, 3, 4), 2)
-        val s = RouteEditor.remove(start, 0).state
+        val s = RouteEditor.remove(start, 0)
         assertEquals(listOf(2L, 3L, 4L), s.points)
         assertEquals(1, s.insertAt)
         assertEquals(3L, s.after)
-        val s2 = RouteEditor.remove(start, 3).state
+        val s2 = RouteEditor.remove(start, 3)
         assertEquals(2, s2.insertAt)
     }
 
     @Test
     fun removeLastPointBeforeEndResetsToEnd() {
         val start = RouteEditor.setInsertPosition(manual(1, 2), 1)
-        val s = RouteEditor.remove(start, 1).state
+        val s = RouteEditor.remove(start, 1)
         assertEquals(listOf(1L), s.points)
         assertNull(s.insertAt)
     }
@@ -162,7 +156,7 @@ class RouteEditorTest {
     @Test
     fun undoRestoresPreviousPoints() {
         val s1 = added(RouteEditor.add(manual(1), 2))
-        val s2 = RouteEditor.remove(s1, 0).state
+        val s2 = RouteEditor.remove(s1, 0)
         val u1 = RouteEditor.undo(s2)
         assertEquals(listOf(1L, 2L), u1.points)
         val u2 = RouteEditor.undo(u1)
@@ -224,8 +218,8 @@ class RouteEditorTest {
     @Test
     fun lockedPointsCannotBeRemoved() {
         val s = tenToFifty().copy(locked = 3)
-        assertEquals(s.route, RouteEditor.remove(s, 0, router).state.route)
-        assertEquals(s.route, RouteEditor.remove(s, 2, router).state.route)
+        assertEquals(s.route, RouteEditor.remove(s, 0, router).route)
+        assertEquals(s.route, RouteEditor.remove(s, 2, router).route)
     }
 
     @Test
@@ -249,22 +243,13 @@ class RouteEditorTest {
     }
 
     @Test
-    fun avoidingAheadReroutesFromLastLockedPoint() {
-        val s = tenToFifty().copy(locked = 3)
-        val result = RouteEditor.remove(s, 3, router)
-        assertTrue(result.rerouted)
-        assertEquals(listOf(10L, 20L, 30L, 35L, 45L, 50L), result.state.points)
-        assertEquals(s.route.take(3), result.state.route.take(3))
-    }
-
-    @Test
     fun undoKeepsWhatWasRidden() {
         // De vorige versie (alleen 10) loopt anders dan wat al gefietst is: niet terug.
         val s = tenToFifty().copy(locked = 3)
         assertFalse(s.canUndo)
         assertEquals(s.route, RouteEditor.undo(s).route)
         // Een wijziging na het gefietste deel kan wel terug.
-        val changed = RouteEditor.remove(s, 3, router).state
+        val changed = RouteEditor.remove(s, 4, router)
         assertTrue(changed.canUndo)
         assertEquals(s.route, RouteEditor.undo(changed).route)
     }

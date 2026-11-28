@@ -87,7 +87,7 @@ class EditNodesViewModel(
         viewModelScope.launch {
             val network = knooppunten.network()
             val route = dao.get(routeId)
-            router = Router { a, b, avoid -> network.shortestRoute(a, b, avoid) }
+            router = Router { a, b -> network.shortestRoute(a, b) }
             autoName = route?.autoName == true
             _state.value = EditNodesUiState(
                 loading = false,
@@ -156,18 +156,7 @@ class EditNodesViewModel(
         }
     }
 
-    fun remove(index: Int) {
-        val edit = _state.value.edit
-        val ref = edit.points.getOrNull(index)?.let(::refOf) ?: return
-        val result = RouteEditor.remove(edit, index, router)
-        apply(result.state)
-        val message = when {
-            result.rerouted -> "Route loopt nu om, niet via $ref"
-            result.noDetour -> "Geen andere route zonder $ref; daar loopt de lijn nu recht"
-            else -> null
-        }
-        if (message != null) _state.update { it.copy(message = message) }
-    }
+    fun remove(index: Int) = apply(RouteEditor.remove(_state.value.edit, index, router))
 
     /** Tussenvoegen na het zelfgekozen punt op [index]. */
     fun insertAfter(index: Int) = _state.update { it.copy(edit = RouteEditor.insertAfter(it.edit, index)) }
