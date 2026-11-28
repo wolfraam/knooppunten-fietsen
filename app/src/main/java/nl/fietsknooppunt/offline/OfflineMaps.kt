@@ -1,6 +1,9 @@
 package nl.fietsknooppunt.offline
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -33,7 +36,7 @@ data class OfflineMap(
     val completedResources: Long = 0,
     val requiredResources: Long = 0,
     val complete: Boolean = false,
-    /** De laatste poging mislukte (meestal geen internet); MapLibre probeert het zelf opnieuw. */
+    /** Geen internet, of de laatste poging mislukte; MapLibre probeert het zelf opnieuw. */
     val waiting: Boolean = false,
 ) {
     val progress: Float
@@ -71,6 +74,30 @@ class OfflineMaps(context: Context, private val scope: CoroutineScope) {
     private val _maps = MutableStateFlow<Map<Long, OfflineMap>>(emptyMap())
     /** Per route-id de nieuwste offline kaart (ook als die nog downloadt). */
     val maps: StateFlow<Map<Long, OfflineMap>> = _maps.asStateFlow()
+
+    /**
+     * Of er een netwerk is. Zonder netwerk pauzeert MapLibre de download stilletjes (geen fout), dus
+     * houden we het zelf bij om "wacht op internet" te kunnen tonen.
+     */
+    private var online = true
+
+    init {
+        val connectivity = this.context.getSystemService(ConnectivityManager::class.java)
+        online = connectivity.activeNetwork != null
+        connectivity.registerDefaultNetworkCallback(
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = setOnline(true)
+                override fun onLost(network: Network) = setOnline(false)
+            },
+            Handler(Looper.getMainLooper()),
+        )
+    }
+
+    private fun setOnline(value: Boolean) {
+        if (online == value) return
+        online = value
+        publish()
+    }
 
     /**
      * Laadt de bestaande gebieden, gaat verder met onvoltooide downloads en ruimt gebieden op van
@@ -243,7 +270,7 @@ class OfflineMaps(context: Context, private val scope: CoroutineScope) {
         // Per route het nieuwste gebied; een aanvraag die nog loopt gaat voor.
         entries.values.sortedBy { it.region.id }.forEach { result[it.map.routeId] = it.map }
         pending.forEach { (routeId, p) -> result[routeId] = p.second }
-        _maps.value = result
+        _maps.value = if (online) result else result.mapValues { (_, m) -> if (m.complete) m else m.copy(waiting = true) }
     }
 
     private fun OfflineMap.withStatus(status: OfflineRegionStatus): OfflineMap = copy(

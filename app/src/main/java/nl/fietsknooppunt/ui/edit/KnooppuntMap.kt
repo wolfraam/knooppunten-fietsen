@@ -1,5 +1,6 @@
 package nl.fietsknooppunt.ui.edit
 
+import android.location.Location
 import android.location.LocationManager
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Box
@@ -250,27 +251,41 @@ fun KnooppuntMap(
             currentOnLocateMessage("Zet locatie aan om je positie op de kaart te zien")
             return@LaunchedEffect
         }
-        val zoomTo = { lat: Double, lon: Double ->
-            if (nearestKnooppunt(network, lat, lon) == null) {
-                // Buiten Nederland (of ver van het netwerk) is er geen kaart en zijn er geen knooppunten: niet heen springen.
-                currentOnLocateMessage("Er zijn geen knooppunten in de buurt van je locatie")
-            } else {
-                val zoom = locateZoom(m, network, lat, lon, (min(mapView.width, mapView.height) * 0.15).toInt())
-                m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), zoom))
-            }
+        // Buiten Nederland (of ver van het netwerk) is er geen kaart en zijn er geen knooppunten: niet heen springen.
+        val inNetwork = { l: Location -> nearestKnooppunt(network, l.latitude, l.longitude) != null }
+        val zoomTo = { l: Location ->
+            val zoom = locateZoom(m, network, l.latitude, l.longitude, (min(mapView.width, mapView.height) * 0.15).toInt())
+            m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(l.latitude, l.longitude), zoom))
         }
-        val known = tracker.last ?: recentKnownLocation(manager)
-        if (known != null) {
-            zoomTo(known.latitude, known.longitude)
+        val noNodes = "Er zijn geen knooppunten in de buurt van je locatie"
+        val current = tracker.last
+        // Een opgeslagen positie van het toestel kan van een andere plek zijn (net terug uit het
+        // buitenland): alleen meteen verspringen als die in het netwerk ligt.
+        val known = current ?: recentKnownLocation(manager)
+        if (known != null && inNetwork(known)) {
+            zoomTo(known)
             return@LaunchedEffect
         }
-        currentOnLocateMessage("Locatie zoeken…")
-        tracker.runOnFirstFix { fix ->
-            // Niet meer verspringen als er intussen een nieuwer verzoek is of het zo lang duurde
-            // dat de gebruiker waarschijnlijk al verder is.
-            val fresh = SystemClock.elapsedRealtime() - request.requestedAt <= LOCATE_TIMEOUT_MS
-            if (latestLocate === request && fresh) zoomTo(fix.latitude, fix.longitude)
+        currentOnLocateMessage(if (current != null) noNodes else "Locatie zoeken…")
+        // Op verse posities wachten. Ligt er een buiten het netwerk (soms is de eerste fix nog een oude
+        // plek), dan dat melden maar blijven luisteren, zodat een volgende goede positie nog telt.
+        var warned = current != null
+        fun waitForFix() {
+            tracker.runOnFirstFix { fix ->
+                // Niet meer verspringen als er intussen een nieuwer verzoek is of het zo lang duurde
+                // dat de gebruiker waarschijnlijk al verder is.
+                val fresh = SystemClock.elapsedRealtime() - request.requestedAt <= LOCATE_TIMEOUT_MS
+                if (latestLocate !== request || !fresh) return@runOnFirstFix
+                if (inNetwork(fix)) {
+                    zoomTo(fix)
+                } else {
+                    if (!warned) currentOnLocateMessage(noNodes)
+                    warned = true
+                    waitForFix()
+                }
+            }
         }
+        waitForFix()
     }
 
     LaunchedEffect(layers, state, next) {

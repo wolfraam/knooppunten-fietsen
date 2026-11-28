@@ -266,7 +266,7 @@ def main():
     phase_shown = None
     try:
         for lat, lon, phase, note in samples:
-            send(adb, lat, lon)
+            send(adb, lat, lon, args.snelheid)
             if phase != phase_shown:
                 print(f"\n[{phase}]")
                 phase_shown = phase

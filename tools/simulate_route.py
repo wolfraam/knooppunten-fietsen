@@ -193,9 +193,11 @@ def find_adb():
     sys.exit("adb niet gevonden; zet ADB=/pad/naar/adb.")
 
 
-def send(adb, lat, lon):
-    # Let op: de emulator wil eerst de lengtegraad, dan de breedtegraad.
-    result = subprocess.run([adb, "emu", "geo", "fix", f"{lon:.6f}", f"{lat:.6f}"],
+def send(adb, lat, lon, kmh=0.0):
+    # Let op: de emulator wil eerst de lengtegraad, dan de breedtegraad. Daarna hoogte, satellieten
+    # en snelheid (knopen): zonder snelheid geeft de emulator 0 km/u en telt de ritmeter niets.
+    knots = kmh / 1.852
+    result = subprocess.run([adb, "emu", "geo", "fix", f"{lon:.6f}", f"{lat:.6f}", "0", "8", f"{knots:.1f}"],
                             capture_output=True, text=True)
     if result.returncode != 0 or "KO" in result.stdout:
         sys.exit(f"adb gaf een fout: {(result.stderr or result.stdout).strip()}\n"
@@ -268,7 +270,7 @@ def main():
     next_at = time.monotonic()
     try:
         for i, (lat, lon) in enumerate(samples):
-            send(adb, lat, lon)
+            send(adb, lat, lon, args.snelheid)
             done = min(i * speed_ms * args.interval, length)
             print(f"\r  {done / 1000:5.2f} / {length / 1000:.2f} km", end="", flush=True)
             next_at += args.interval

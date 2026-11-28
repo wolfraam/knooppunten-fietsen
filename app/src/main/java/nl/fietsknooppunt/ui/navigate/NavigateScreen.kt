@@ -1,7 +1,6 @@
 package nl.fietsknooppunt.ui.navigate
 
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -110,7 +109,6 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -125,6 +123,7 @@ import nl.fietsknooppunt.navigation.formatDistance
 import nl.fietsknooppunt.navigation.formatSpeed
 import nl.fietsknooppunt.ui.edit.LOCATION_PERMISSIONS
 import nl.fietsknooppunt.ui.edit.hasLocationPermission
+import nl.fietsknooppunt.ui.map.DarkStatusBarIcons
 import nl.fietsknooppunt.ui.map.MapCompass
 import nl.fietsknooppunt.ui.theme.Green
 import nl.fietsknooppunt.ui.theme.Orange
@@ -906,19 +905,6 @@ private fun KeepScreenOn() {
     DisposableEffect(view) {
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
-    }
-}
-
-/** Donkere statusbalk-iconen boven de lichte kaart; daarna weer zoals het was. */
-@Composable
-private fun DarkStatusBarIcons() {
-    val view = LocalView.current
-    DisposableEffect(view) {
-        val window = (view.context as? Activity)?.window ?: return@DisposableEffect onDispose { }
-        val controller = WindowCompat.getInsetsController(window, view)
-        val before = controller.isAppearanceLightStatusBars
-        controller.isAppearanceLightStatusBars = true
-        onDispose { controller.isAppearanceLightStatusBars = before }
     }
 }
 

@@ -99,6 +99,7 @@ import nl.fietsknooppunt.navigation.RouteTrack
 import nl.fietsknooppunt.navigation.formatDistance
 import nl.fietsknooppunt.offline.OfflineMap
 import nl.fietsknooppunt.offline.OfflineMaps
+import nl.fietsknooppunt.ui.map.DarkStatusBarIcons
 import nl.fietsknooppunt.ui.map.MapAttribution
 import nl.fietsknooppunt.ui.routes.OfflineState
 import nl.fietsknooppunt.ui.routes.formatMegabytes
@@ -317,6 +318,8 @@ fun RouteDetailScreen(
         val barBottom = WindowInsets.statusBars.getTop(density) + with(density) { TOP_BAR_HEIGHT.toPx() }
         val fade = with(density) { 24.dp.toPx() }
         val scrim = ((barBottom - sheetTop) / fade).coerceIn(0f, 1f)
+        // Zolang de kaart achter de statusbalk zit: donkere iconen, ook in de donkere modus.
+        DarkStatusBarIcons(enabled = scrim < 0.5f)
         Box(
             Modifier.fillMaxWidth()
                 .background(background.copy(alpha = scrim))
@@ -385,7 +388,11 @@ private fun OfflineChip(map: OfflineMap?, state: OfflineState) {
     val scheme = MaterialTheme.colorScheme
     val (label, container, content) = when (state) {
         OfflineState.NONE -> Triple("Niet offline", Color.Transparent, scheme.onSurfaceVariant)
-        OfflineState.DOWNLOADING -> Triple("Downloaden ${((map?.progress ?: 0f) * 100).toInt()}%", scheme.primaryContainer, scheme.onPrimaryContainer)
+        OfflineState.DOWNLOADING -> Triple(
+            if (map?.waiting == true) "Wacht op internet" else "Downloaden ${((map?.progress ?: 0f) * 100).toInt()}%",
+            scheme.primaryContainer,
+            scheme.onPrimaryContainer,
+        )
         OfflineState.READY -> Triple("Offline", scheme.primaryContainer, scheme.onPrimaryContainer)
         OfflineState.OUTDATED -> Triple("Kaart verouderd", OrangeContainer, OnOrangeContainer)
     }

@@ -111,6 +111,11 @@ class NavigationService : Service() {
                 shutdown()
                 return START_NOT_STICKY
             }
+        } else {
+            // Al op de voorgrond, bv. terug van de vraag om meldingen (Android 13+): was de melding
+            // toen nog niet toegestaan, dan is hij verborgen. Opnieuw plaatsen, ook als de tekst gelijk is.
+            lastNotification = null
+            updateNotification(ui)
         }
         if (ui.routeId == null || !hasLocationPermission(this)) {
             shutdown()
