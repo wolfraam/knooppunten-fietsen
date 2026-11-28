@@ -37,6 +37,8 @@ data class NavigateUiState(
     val started: Boolean = false,
     /** Rijrichting in graden vanaf noord. */
     val heading: Float? = null,
+    /** Koers van het toestel bij de laatste positie (graden vanaf noord); null als het (bijna) stilstaat. */
+    val gpsHeading: Float? = null,
     /** Op de route maar de verkeerde kant op. */
     val wrongWay: Boolean = false,
     /** Richting van het traject ter plekke in graden vanaf noord (op de route). */
@@ -223,6 +225,7 @@ class NavigationSession(
                 rejoin = rejoin,
                 started = started,
                 heading = heading,
+                gpsHeading = gpsBearing,
                 wrongWay = p.wrongWay && !old.arrived,
                 routeHeading = routeHeading,
                 info = info,

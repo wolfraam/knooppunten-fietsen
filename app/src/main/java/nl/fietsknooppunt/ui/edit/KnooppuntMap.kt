@@ -35,6 +35,7 @@ import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
+import kotlin.math.abs
 import kotlin.math.min
 
 /** Verzoek om de kaart op een knooppunt te centreren; [nonce] maakt herhaalde verzoeken uniek. */
@@ -83,7 +84,8 @@ fun KnooppuntMap(
 
     // Een bestaande route komt hieronder in beeld. Een lege route begint waar je bent (als dat
     // bekend is), anders waar je de vorige keer keek, anders heel Nederland.
-    val start = remember {
+    // Begint de kaart op de eigen locatie (lege route), dan komt er straks ook een knooppunt in beeld.
+    val (start, startsAtLocation) = remember {
         val empty = state.points.isEmpty()
         val known = if (empty && hasLocationPermission(context)) {
             recentKnownLocation(context.getSystemService(LocationManager::class.java), START_LOCATION_MAX_AGE_MS)
@@ -91,10 +93,10 @@ fun KnooppuntMap(
             null
         }
         when {
-            known != null -> CameraPosition.Builder().target(LatLng(known.latitude, known.longitude)).zoom(DETAIL_ZOOM).build()
+            known != null -> CameraPosition.Builder().target(LatLng(known.latitude, known.longitude)).zoom(DETAIL_ZOOM).build() to true
             empty && lastArea != null -> CameraPosition.Builder().target(LatLng(lastArea.lat, lastArea.lon))
-                .zoom(lastArea.zoom.coerceIn(EditMapLayers.MIN_ZOOM_NETWORK, MAX_ZOOM)).build()
-            else -> CameraPosition.Builder().target(NL_CENTER).zoom(START_ZOOM).build()
+                .zoom(lastArea.zoom.coerceIn(EditMapLayers.MIN_ZOOM_NETWORK, MAX_ZOOM)).build() to false
+            else -> CameraPosition.Builder().target(NL_CENTER).zoom(START_ZOOM).build() to false
         }
     }
     val mapView = rememberPdokMapView(MIN_ZOOM, MAX_ZOOM, start)
@@ -173,7 +175,14 @@ fun KnooppuntMap(
         // Tijdens het navigeren alleen wat er nog komt, vanaf het laatste gefietste knooppunt.
         val from = (state.locked - 1).coerceAtLeast(0)
         val points = state.points.drop(from).mapNotNull { network[it] }.map { LatLng(it.lat, it.lon) }.distinct()
-        if (points.isEmpty()) return@LaunchedEffect
+        if (points.isEmpty()) {
+            val here = start.target
+            if (startsAtLocation && here != null) mapView.doOnLayout {
+                val pad = (min(mapView.width, mapView.height) * 0.15).toInt()
+                m.moveCamera(CameraUpdateFactory.zoomTo(locateZoom(m, network, here.latitude, here.longitude, pad, DETAIL_ZOOM)))
+            }
+            return@LaunchedEffect
+        }
         mapView.doOnLayout {
             if (points.size == 1) {
                 m.moveCamera(CameraUpdateFactory.newLatLngZoom(points[0], DETAIL_ZOOM))
@@ -240,7 +249,8 @@ fun KnooppuntMap(
             return@LaunchedEffect
         }
         val zoomTo = { lat: Double, lon: Double ->
-            m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), maxOf(m.cameraPosition.zoom, LOCATE_ZOOM)))
+            val zoom = locateZoom(m, network, lat, lon, (min(mapView.width, mapView.height) * 0.15).toInt())
+            m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), zoom))
         }
         val known = tracker.last ?: recentKnownLocation(manager)
         if (known != null) {
@@ -282,6 +292,46 @@ fun KnooppuntMap(
         MapAttribution(Modifier.align(Alignment.BottomStart), clickable = false)
     }
 }
+
+/**
+ * Zoom om op ([lat], [lon]) te centreren: [wanted] (standaard zo ver ingezoomd als nu, minstens [LOCATE_ZOOM]), maar
+ * ver genoeg uitgezoomd dat het dichtstbijzijnde knooppunt (met [pad] pixels marge) in beeld is,
+ * zodat je meteen ziet waar je kunt beginnen. Niet verder uit dan waar het netwerk nog getoond wordt.
+ */
+private fun locateZoom(
+    m: MapLibreMap,
+    network: KnooppuntNetwork,
+    lat: Double,
+    lon: Double,
+    pad: Int,
+    wanted: Double = maxOf(m.cameraPosition.zoom, LOCATE_ZOOM),
+): Double {
+    val nearest = nearestKnooppunt(network, lat, lon) ?: return wanted
+    // Een kader met de locatie in het midden en het knooppunt (gespiegeld) aan beide kanten.
+    val dLat = abs(nearest.lat - lat)
+    val dLon = abs(nearest.lon - lon)
+    val bounds = LatLngBounds.from(lat + dLat, lon + dLon, lat - dLat, lon - dLon)
+    val fit = m.getCameraForLatLngBounds(bounds, intArrayOf(pad, pad, pad, pad), m.cameraPosition.bearing, 0.0)?.zoom
+        ?: return wanted
+    return min(wanted, fit).coerceAtLeast(EditMapLayers.MIN_ZOOM_NETWORK)
+}
+
+/** Het knooppunt het dichtst bij ([lat], [lon]), gezocht in steeds grotere vakken tot ~40 km. */
+internal fun nearestKnooppunt(network: KnooppuntNetwork, lat: Double, lon: Double): Knooppunt? {
+    var radius = 0.02
+    while (radius <= 0.4) {
+        val found = network.inBox(lat + radius, lat - radius, lon + radius * 1.6, lon - radius * 1.6)
+            .minByOrNull { KnooppuntNetwork.distance(lat, lon, it.lat, it.lon) }
+        // Alleen zeker de dichtstbijzijnde als hij binnen de cirkel in het vak ligt.
+        if (found != null && KnooppuntNetwork.distance(lat, lon, found.lat, found.lon) <= radius * METERS_PER_DEGREE) {
+            return found
+        }
+        radius *= 2
+    }
+    return null
+}
+
+private const val METERS_PER_DEGREE = 111_195.0
 
 // MapLibre rekent met tegels van 512 px: zoom 13 hier is zoom 14 bij een kaart met tegels van 256 px.
 private const val MIN_ZOOM = 6.0

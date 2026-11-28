@@ -63,6 +63,8 @@ class AppSettings(context: Context) {
                 ?.mapNotNullTo(HashSet()) { it.toIntOrNull()?.takeIf { m -> m in VoiceSettings.WARN_CHOICES } }
                 ?.takeIf { it.isNotEmpty() }
                 ?: VoiceSettings.DEFAULT_WARN_AT_M,
+            offRouteRepeatS = prefs.getInt(KEY_OFF_ROUTE_REPEAT_S, VoiceSettings.DEFAULT_OFF_ROUTE_REPEAT_S)
+                .takeIf { it in VoiceSettings.OFF_ROUTE_REPEAT_CHOICES } ?: VoiceSettings.DEFAULT_OFF_ROUTE_REPEAT_S,
         )
     )
     /** Welke meldingen hardop gezegd worden tijdens het navigeren. */
@@ -74,6 +76,8 @@ class AppSettings(context: Context) {
     }
 
     fun setDistanceEveryKm(km: Int) = saveVoice(_voice.value.copy(distanceEveryKm = km))
+
+    fun setOffRouteRepeatS(seconds: Int) = saveVoice(_voice.value.copy(offRouteRepeatS = seconds))
 
     /** Zet een afstand voor de vooraankondiging aan of uit; de laatste blijft altijd aan. */
     fun setWarnAt(meters: Int, on: Boolean) {
@@ -88,6 +92,7 @@ class AppSettings(context: Context) {
             .putStringSet(KEY_VOICE_ON, voice.enabled.mapTo(HashSet()) { it.name })
             .putInt(KEY_DISTANCE_KM, voice.distanceEveryKm)
             .putStringSet(KEY_WARN_M, voice.warnAtM.mapTo(HashSet()) { it.toString() })
+            .putInt(KEY_OFF_ROUTE_REPEAT_S, voice.offRouteRepeatS)
             .apply()
         _voice.value = voice
     }
@@ -138,5 +143,6 @@ class AppSettings(context: Context) {
         private const val KEY_VOICE_ON = "meldingen_aan"
         private const val KEY_DISTANCE_KM = "afstand_melding_km"
         private const val KEY_WARN_M = "vooraankondiging_m"
+        private const val KEY_OFF_ROUTE_REPEAT_S = "herhaal_van_route_s"
     }
 }

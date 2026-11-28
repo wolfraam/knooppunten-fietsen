@@ -8,6 +8,8 @@ import nl.fietsknooppunt.navigation.RouteTrack
 import nl.fietsknooppunt.navigation.Announcement
 import nl.fietsknooppunt.navigation.VoiceGuide
 import nl.fietsknooppunt.navigation.VoiceSettings
+import nl.fietsknooppunt.navigation.compassDirection
+import nl.fietsknooppunt.navigation.relativeDirection
 import nl.fietsknooppunt.navigation.spokenDistance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,8 +33,9 @@ class VoiceGuideTest {
         along = along, onRoute = true, started = true, info = t.info(along),
     )
 
+    /** Naast de route; het terugkeerpunt ligt [distance] meter ten noorden van de fietser. */
     private fun off(along: Double, distance: Double, started: Boolean = true): NavigateUiState {
-        val r = Rejoin(along, 52.0, 5.0, distance)
+        val r = Rejoin(along, 52.0 + distance / 111_195.0, 5.0, distance)
         return on(along).copy(onRoute = false, rejoin = r, started = started, info = track.rejoinInfo(r))
     }
 
@@ -65,7 +68,7 @@ class VoiceGuideTest {
         val g = VoiceGuide()
         g.update(on(100.0))
         assertEquals(
-            listOf("Je bent van de route af. Ga terug naar de route, 100 meter."),
+            listOf("Je bent van de route af. De route ligt 100 meter ten noorden van je."),
             g.update(off(300.0, 95.0)),
         )
         assertEquals(emptyList<String>(), g.update(off(300.0, 120.0)))
@@ -75,7 +78,7 @@ class VoiceGuideTest {
     @Test
     fun startsOffRouteTowardsTheBeginning() {
         val g = VoiceGuide()
-        assertEquals(listOf("Fiets naar het begin van de route, 800 meter."), g.update(off(0.0, 820.0, started = false)))
+        assertEquals(listOf("Het begin van de route ligt 800 meter ten noorden van je."), g.update(off(0.0, 820.0, started = false)))
         assertEquals(listOf("Je bent op de route. Fiets naar knooppunt 20, 1 kilometer."), g.update(on(10.0)))
     }
 
@@ -264,13 +267,13 @@ class VoiceGuideTest {
         heard += g.update(on(track.length - 5.0).copy(arrived = true, ridden = 2_100.0), s)
         assertEquals(
             listOf(
-                "Fiets naar het begin van de route, 400 meter.",
+                "Het begin van de route ligt 400 meter ten noorden van je.",
                 "Je bent op de route. Fiets naar knooppunt 20, 1 kilometer.",
                 "Over 300 meter knooppunt 20, daarna naar 30.",
                 "Knooppunt 20. Nu naar knooppunt 30, 1 kilometer.",
                 "Keer om, je fietst de verkeerde kant op.",
                 "Nog 1 kilometer.",
-                "Je bent van de route af. Ga terug naar de route, 100 meter.",
+                "Je bent van de route af. De route ligt 100 meter ten noorden van je.",
                 "Je bent op de route. Fiets naar knooppunt 30, 900 meter.",
                 "Over 300 meter knooppunt 30, het eindpunt.",
                 "Je bent er! Je hebt 2,1 kilometer gefietst.",
@@ -323,6 +326,92 @@ class VoiceGuideTest {
         assertEquals((9 downTo 1).map { "Nog $it kilometer." }, spoken.filter { it.startsWith("Nog ") })
         assertEquals("Je bent er! Je hebt 9,2 kilometer gefietst.", spoken.last())
         assertEquals(1 + 4 + 50 + 9 + 1, spoken.size)
+    }
+
+    @Test
+    fun remainingDistanceCountsDownToTheEnd() {
+        // Bijna 12 km, elke 3 km: geteld vanaf het eind, dus nog 9, 6 en 3 km (niet 3, 6, 9 gefietst).
+        val spoken = ride(long, VoiceSettings(distanceEveryKm = 3)).filter { it.startsWith("Nog ") }
+        assertEquals(listOf("Nog 9 kilometer.", "Nog 6 kilometer.", "Nog 3 kilometer."), spoken)
+    }
+
+    /** Klok voor de tests, in milliseconden. */
+    private var now = 0L
+    private fun clockedGuide() = VoiceGuide { now }
+
+    /** Naast de route, [north] meter ten zuiden van de route (die dus ten noorden ligt), op [east] meter oostelijk. */
+    private fun offAt(east: Double, north: Double, heading: Float?): NavigateUiState {
+        val lon = 5.0 + east / (111_195.0 * Math.cos(Math.toRadians(52.0)))
+        val r = Rejoin(300.0, 52.0 + north / 111_195.0, lon, north)
+        return on(300.0).copy(
+            position = Fix(52.0, lon), onRoute = false, rejoin = r, gpsHeading = heading, info = track.rejoinInfo(r),
+        )
+    }
+
+    @Test
+    fun tellsWhereTheRouteIsEveryFewSecondsWhileOffRoute() {
+        now = 0L
+        val g = clockedGuide()
+        val s = VoiceSettings(offRouteRepeatS = 30)
+        g.update(on(100.0), s)
+        // Naar het oosten fietsend, de route ligt ten noorden: links.
+        assertEquals(
+            listOf("Je bent van de route af. De route ligt 100 meter links van je."),
+            g.update(offAt(0.0, 90.0, heading = 90f), s),
+        )
+        now = 20_000L
+        assertEquals(emptyList<String>(), g.update(offAt(60.0, 200.0, heading = 0f), s))
+        now = 30_000L
+        // Inmiddels naar het noorden afgebogen maar verder weg: recht voor je.
+        assertEquals(listOf("De route ligt 300 meter recht voor je."), g.update(offAt(120.0, 300.0, heading = 10f), s))
+        now = 45_000L
+        assertEquals(emptyList<String>(), g.update(offAt(180.0, 300.0, heading = 200f), s))
+        now = 61_000L
+        assertEquals(listOf("De route ligt 300 meter achter je."), g.update(offAt(240.0, 300.0, heading = 200f), s))
+        // Terug op de route: één keer gemeld, daarna niets meer over de route.
+        now = 200_000L
+        assertEquals(listOf("Je bent op de route. Fiets naar knooppunt 20, 650 meter."), g.update(on(350.0), s))
+        assertEquals(emptyList<String>(), g.update(on(360.0), s))
+    }
+
+    @Test
+    fun noRepeatWhileStandingStillOrWhenSwitchedOff() {
+        now = 0L
+        val g = clockedGuide()
+        val s = VoiceSettings(offRouteRepeatS = 15)
+        g.update(on(100.0), s)
+        g.update(offAt(0.0, 200.0, heading = null), s)
+        // Stilstaand (alleen GPS-gewiebel): niet om de 15 seconden opnieuw.
+        now = 16_000L
+        assertEquals(emptyList<String>(), g.update(offAt(5.0, 200.0, heading = null), s))
+        now = 60_000L
+        assertEquals(emptyList<String>(), g.update(offAt(10.0, 200.0, heading = null), s))
+        // Weer gaan fietsen: meteen, zonder koers met windrichting.
+        assertEquals(listOf("De route ligt 200 meter ten noorden van je."), g.update(offAt(40.0, 200.0, heading = null), s))
+
+        now = 0L
+        val quiet = clockedGuide()
+        val never = VoiceSettings(offRouteRepeatS = 0)
+        quiet.update(on(100.0), never)
+        quiet.update(offAt(0.0, 200.0, heading = 90f), never)
+        now = 600_000L
+        assertEquals(emptyList<String>(), quiet.update(offAt(500.0, 250.0, heading = 90f), never))
+    }
+
+    @Test
+    fun directionsAroundTheClock() {
+        assertEquals("recht voor je", relativeDirection(0f))
+        assertEquals("recht voor je", relativeDirection(-20f))
+        assertEquals("rechtsvoor je", relativeDirection(45f))
+        assertEquals("rechts van je", relativeDirection(100f))
+        assertEquals("rechtsachter je", relativeDirection(130f))
+        assertEquals("achter je", relativeDirection(180f))
+        assertEquals("linksachter je", relativeDirection(-140f))
+        assertEquals("links van je", relativeDirection(270f))
+        assertEquals("linksvoor je", relativeDirection(-45f))
+        assertEquals("ten noorden van je", compassDirection(355f))
+        assertEquals("ten zuidoosten van je", compassDirection(140f))
+        assertEquals("ten westen van je", compassDirection(268f))
     }
 
     @Test

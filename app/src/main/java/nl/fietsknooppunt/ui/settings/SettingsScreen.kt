@@ -128,9 +128,15 @@ fun SettingsScreen(settings: AppSettings, onBack: () -> Unit, onAbout: () -> Uni
                         )
                         ANNOUNCEMENTS.forEach { option ->
                             val on = option.announcement in voice.enabled
-                            SwitchRow(option.title, option.description, on) { settings.setAnnouncement(option.announcement, it) }
+                            val description = if (option.announcement == Announcement.DISTANCE) {
+                                distanceDescription(voice.distanceEveryKm)
+                            } else option.description
+                            SwitchRow(option.title, description, on) { settings.setAnnouncement(option.announcement, it) }
                             if (option.announcement == Announcement.WARNING && on) {
                                 WarnChoice(voice.warnAtM, onToggle = settings::setWarnAt)
+                            }
+                            if (option.announcement == Announcement.OFF_ROUTE && on) {
+                                OffRouteRepeatChoice(voice.offRouteRepeatS, onSelect = settings::setOffRouteRepeatS)
                             }
                             if (option.announcement == Announcement.DISTANCE && on) {
                                 DistanceChoice(voice.distanceEveryKm, onSelect = settings::setDistanceEveryKm)
@@ -204,7 +210,11 @@ private val ANNOUNCEMENTS = listOf(
         "Vooraankondiging",
         "Voor een knooppunt: welk knooppunt, en waar je daarna heen gaat.",
     ),
-    AnnouncementOption(Announcement.OFF_ROUTE, "Van de route af", "Als je van de route raakt, en als je er weer op bent."),
+    AnnouncementOption(
+        Announcement.OFF_ROUTE,
+        "Van de route af",
+        "Als je van de route raakt: waar de route ligt, bijvoorbeeld \"300 meter rechtsvoor je\". En als je er weer op bent.",
+    ),
     AnnouncementOption(Announcement.WRONG_WAY, "Verkeerde kant op", "Als je de route in de verkeerde richting fietst."),
     AnnouncementOption(Announcement.DISTANCE, "Resterende afstand", "Om de zoveel kilometer hoe ver het nog is."),
     AnnouncementOption(Announcement.ARRIVAL, "Aankomst", "Aan het eind, met de gefietste afstand."),
@@ -235,6 +245,35 @@ private fun DistanceChoice(selected: Int, onSelect: (Int) -> Unit) {
                 selected = km == selected,
                 onClick = { onSelect(km) },
                 label = { Text("$km km") },
+                modifier = Modifier.semantics { role = Role.RadioButton },
+            )
+        }
+    }
+}
+
+/** Uitleg bij de resterende afstand, met een voorbeeld voor de gekozen [km]: geteld tot het eind. */
+private fun distanceDescription(km: Int): String {
+    val examples = (3 downTo 1).map { "\"nog ${it * km} km\"" }
+    return "Hoe ver het nog is tot het eind: ${examples.joinToString(", ")}."
+}
+
+/** Om de hoeveel seconden naast de route herhaald wordt waar de route ligt: één keuze. */
+@Composable
+private fun OffRouteRepeatChoice(selected: Int, onSelect: (Int) -> Unit) {
+    ChoiceChips("Herhalen zolang je ernaast bent", Modifier.selectableGroup()) {
+        VoiceSettings.OFF_ROUTE_REPEAT_CHOICES.forEach { s ->
+            FilterChip(
+                selected = s == selected,
+                onClick = { onSelect(s) },
+                label = {
+                    Text(
+                        when {
+                            s == 0 -> "Niet"
+                            s % 60 == 0 -> "${s / 60} min"
+                            else -> "$s s"
+                        }
+                    )
+                },
                 modifier = Modifier.semantics { role = Role.RadioButton },
             )
         }

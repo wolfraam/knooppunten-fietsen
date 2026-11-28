@@ -14,6 +14,7 @@ import android.location.Location
 import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -44,7 +45,7 @@ class NavigationService : Service() {
     private var listening = false
     private var foreground = false
     private var speaker: Speaker? = null
-    private val guide = VoiceGuide()
+    private val guide = VoiceGuide { SystemClock.elapsedRealtime() }
     private var lastNotification: Pair<String, String>? = null
 
     private val listener = object : LocationListenerCompat {
