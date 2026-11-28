@@ -221,7 +221,10 @@ fun NavigationMap(
 
     Box(modifier) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
-        MapAttribution(Modifier.align(Alignment.BottomStart).padding(bottom = contentPadding.calculateBottomPadding()))
+        MapAttribution(
+            Modifier.align(Alignment.BottomStart).padding(bottom = contentPadding.calculateBottomPadding()),
+            clickable = false,
+        )
     }
 }
 

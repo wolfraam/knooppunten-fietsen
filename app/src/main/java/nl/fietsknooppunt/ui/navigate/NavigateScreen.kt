@@ -115,6 +115,7 @@ import nl.fietsknooppunt.navigation.formatSpeed
 import nl.fietsknooppunt.ui.edit.LOCATION_PERMISSIONS
 import nl.fietsknooppunt.ui.edit.hasLocationPermission
 import nl.fietsknooppunt.ui.map.MapCompass
+import nl.fietsknooppunt.ui.theme.NextNode
 import nl.fietsknooppunt.ui.theme.Orange
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
@@ -129,7 +130,14 @@ private val NAVIGATION_PERMISSIONS: Array<String> =
     else LOCATION_PERMISSIONS
 
 @Composable
-fun NavigateScreen(viewModel: NavigateViewModel, keepScreenOn: Boolean, onClose: () -> Unit) {
+fun NavigateScreen(
+    viewModel: NavigateViewModel,
+    keepScreenOn: Boolean,
+    voiceOn: Boolean,
+    onVoiceChange: (Boolean) -> Unit,
+    onSettings: () -> Unit,
+    onClose: () -> Unit,
+) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var permitted by remember { mutableStateOf(hasLocationPermission(context)) }
@@ -227,7 +235,7 @@ fun NavigateScreen(viewModel: NavigateViewModel, keepScreenOn: Boolean, onClose:
                 contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
             )
         }
-        // Boven: zwevende kaart met het volgende knooppunt, daaronder het kompas.
+        // Boven: zwevende kaart met het volgende knooppunt, daaronder kompas, spraak en instellingen.
         Column(
             Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.End,
@@ -252,6 +260,13 @@ fun NavigateScreen(viewModel: NavigateViewModel, keepScreenOn: Boolean, onClose:
                     },
                 )
             }
+            MapButton(
+                icon = if (voiceOn) R.drawable.ic_volume else R.drawable.ic_volume_off,
+                label = if (voiceOn) "Spraak uitzetten" else "Spraak aanzetten",
+                tint = if (voiceOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = { onVoiceChange(!voiceOn) },
+            )
+            MapButton(icon = R.drawable.ic_settings, label = "Instellingen", onClick = onSettings)
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), horizontalAlignment = Alignment.End) {
             if (!follow && ui.position != null) {
@@ -276,6 +291,18 @@ fun NavigateScreen(viewModel: NavigateViewModel, keepScreenOn: Boolean, onClose:
                 modifier = Modifier.onSizeChanged { bottomInset = with(density) { it.height.toDp() } },
             )
         }
+    }
+}
+
+/** Ronde knop op de kaart, net als het kompas. */
+@Composable
+private fun MapButton(icon: Int, label: String, onClick: () -> Unit, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    SmallFloatingActionButton(
+        onClick = onClick,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = tint,
+    ) {
+        Icon(painterResource(icon), contentDescription = label)
     }
 }
 
@@ -635,7 +662,7 @@ private fun closeLabel(ui: NavigateUiState) = if (ui.arrived || ui.track == null
 private fun currentSpeed(trip: TripStats) = if (trip.finished) "–" else trip.speed?.let { formatSpeed(it) } ?: "–"
 
 /**
- * De knooppunten rond waar je bent op een rij: hooguit twee gehad (grijs), het volgende (oranje,
+ * De knooppunten rond waar je bent op een rij: hooguit twee gehad (grijs), het volgende (paars,
  * zoals op de kaart) en wat er daarna komt (groen); past niet alles, dan eindigt de rij met "+N".
  */
 @Composable
@@ -679,10 +706,10 @@ private fun NodeStrip(track: RouteTrack, next: Int) {
                 when {
                     i < next -> NodeBadge(nodes[i].ref, size = 28.dp, fontSize = 11.sp, fill = PASSED_GREY, textColor = Color.White)
                     i == next -> Box(
-                        Modifier.size(42.dp).background(Orange.copy(alpha = 0.3f), CircleShape),
+                        Modifier.size(42.dp).background(NextNode.copy(alpha = 0.3f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        NodeBadge(nodes[i].ref, size = 36.dp, fontSize = 13.sp, fill = Orange, textColor = Color.White, border = Color.White)
+                        NodeBadge(nodes[i].ref, size = 36.dp, fontSize = 13.sp, fill = NextNode, textColor = Color.White, border = Color.White)
                     }
                     else -> NodeBadge(nodes[i].ref, size = 28.dp, fontSize = 11.sp, fill = primary, textColor = onPrimary)
                 }

@@ -35,6 +35,23 @@ class AppSettings(context: Context) {
         _navigationMode.value = mode
     }
 
+    /**
+     * Spraak aan of uit vanuit het navigatiescherm. Uit wordt "op het scherm" (het scherm moet dan
+     * aan blijven); aan gaat terug naar de spraakstand van daarvoor, of anders "op het scherm en hardop".
+     */
+    fun setVoiceOn(on: Boolean) {
+        val current = _navigationMode.value
+        if (current.voice == on) return
+        if (on) {
+            val last = prefs.getString(KEY_LAST_VOICE_MODE, null)
+                ?.let { name -> NavigationMode.entries.firstOrNull { it.name == name && it.voice } }
+            setNavigationMode(last ?: NavigationMode.SCREEN_AND_VOICE)
+        } else {
+            prefs.edit().putString(KEY_LAST_VOICE_MODE, current.name).apply()
+            setNavigationMode(NavigationMode.SCREEN)
+        }
+    }
+
     private val _voice = MutableStateFlow(
         VoiceSettings(
             enabled = prefs.getStringSet(KEY_VOICE_ON, null)
@@ -127,6 +144,7 @@ class AppSettings(context: Context) {
         private const val KEY_MAP_FRACTION = "bewerkkaart_hoogte"
         private const val KEY_ASK_OFFLINE = "vraag_offline_kaart"
         private const val KEY_MODE = "navigatiemodus"
+        private const val KEY_LAST_VOICE_MODE = "laatste_spraakmodus"
         private const val KEY_VOICE_ON = "meldingen_aan"
         private const val KEY_DISTANCE_KM = "afstand_melding_km"
         private const val KEY_WARN_M = "vooraankondiging_m"

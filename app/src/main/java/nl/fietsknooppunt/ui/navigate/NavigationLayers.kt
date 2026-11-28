@@ -62,7 +62,7 @@ import kotlin.math.cos
 
 /**
  * Tekent tijdens het navigeren het traject (gereden deel grijs, de rest groen), de knooppunten
- * van de route (het volgende oranje) en de eigen positie als pijl in de rijrichting, als lagen
+ * van de route (het volgende paars) en de eigen positie als pijl in de rijrichting, als lagen
  * boven op de vectorkaart. Daaronder het overige knooppuntennetwerk, op elk zoomniveau zoals op het
  * bewerkscherm (zie [NetworkLayers]); de knooppunten daarvan wit met nummer vanaf
  * [NetworkLayers.MIN_ZOOM_NETWORK]. MapLibre houdt teksten vanzelf rechtop als de kaart meedraait.
@@ -171,9 +171,9 @@ class NavigationLayers(
         style.addLayer(
             CircleLayer("knooppunt-next-gloed", NODES)
                 .withFilter(eq(get(STATE), literal(NEXT)))
-                .withProperties(circleRadius(21f), circleColor(ORANGE_GLOW)),
+                .withProperties(circleRadius(21f), circleColor(NEXT_NODE_GLOW)),
         )
-        addNodeLayers(NEXT, radius = 14f, color = ORANGE, textSize = 13f)
+        addNodeLayers(NEXT, radius = 14f, color = NEXT_NODE, textSize = 13f)
 
         // Nauwkeurigheidscirkel in meters: straal in pixels verdubbelt met elk zoomniveau.
         style.addLayer(
@@ -434,6 +434,9 @@ class NavigationLayers(
         const val GREY = 0xFF9AA59F.toInt()
         const val ORANGE = 0xFFC2410C.toInt()
         const val ORANGE_GLOW = 0x55C2410C
+        /** = Theme.NextNode */
+        const val NEXT_NODE = 0xFF6D28D9.toInt()
+        const val NEXT_NODE_GLOW = 0x556D28D9
         const val BLUE = 0xFF1A73E8.toInt()
         const val WHITE = 0xFFFFFFFF.toInt()
         const val INK = 0xFF17211B.toInt()

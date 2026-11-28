@@ -258,7 +258,7 @@ fun KnooppuntMap(
 
     Box(modifier) {
         AndroidView(factory = { mapView }, modifier = Modifier.matchParentSize())
-        MapAttribution(Modifier.align(Alignment.BottomStart))
+        MapAttribution(Modifier.align(Alignment.BottomStart), clickable = false)
     }
 }
 

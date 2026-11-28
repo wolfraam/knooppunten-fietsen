@@ -9,6 +9,8 @@ import androidx.compose.ui.graphics.Color
 
 val Green = Color(0xFF1E7348)
 val Orange = Color(0xFFC2410C)
+/** Het volgende knooppunt tijdens het navigeren: opvallend, maar zonder de lading van rood/oranje (= let op). */
+val NextNode = Color(0xFF6D28D9)
 val OrangeContainer = Color(0xFFFFF6EF)
 val OnOrangeContainer = Color(0xFF9A3412)
 val TimelineLine = Color(0xFF9DBFA9)

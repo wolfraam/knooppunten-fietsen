@@ -84,9 +84,13 @@ fun rememberPdokMapView(minZoom: Double, maxZoom: Double, start: CameraPosition)
     return mapView
 }
 
-/** Bronvermelding linksonder op de kaart; tikken toont de bronnen met links naar hun licenties. */
+/**
+ * Bronvermelding linksonder op de kaart; tikken toont de bronnen met links naar hun licenties.
+ * Met [clickable] uit is het alleen tekst, voor schermen waar er vaak per ongeluk op getikt wordt
+ * (navigeren, route wijzigen); de bronnen staan dan nog bij Over.
+ */
 @Composable
-fun MapAttribution(modifier: Modifier = Modifier) {
+fun MapAttribution(modifier: Modifier = Modifier, clickable: Boolean = true) {
     var open by rememberSaveable { mutableStateOf(false) }
     Text(
         MAP_ATTRIBUTION,
@@ -94,7 +98,7 @@ fun MapAttribution(modifier: Modifier = Modifier) {
         color = Color(0xFF444444),
         modifier = modifier
             .background(Color.White.copy(alpha = 0.7f))
-            .clickable(onClickLabel = "Bronnen tonen") { open = true }
+            .then(if (clickable) Modifier.clickable(onClickLabel = "Bronnen tonen") { open = true } else Modifier)
             .padding(horizontal = 4.dp, vertical = 1.dp),
     )
     if (open) MapSourcesDialog(onDismiss = { open = false })

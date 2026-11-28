@@ -107,7 +107,14 @@ private fun AppNavigation() {
                 initializer { NavigateViewModel(id, app.navigation) }
             })
             val mode by app.settings.navigationMode.collectAsStateWithLifecycle()
-            NavigateScreen(vm, keepScreenOn = mode.keepScreenOn, onClose = { nav.popBackStack() })
+            NavigateScreen(
+                vm,
+                keepScreenOn = mode.keepScreenOn,
+                voiceOn = mode.voice,
+                onVoiceChange = app.settings::setVoiceOn,
+                onSettings = { nav.navigate("instellingen") },
+                onClose = { nav.popBackStack() },
+            )
         }
     }
 }

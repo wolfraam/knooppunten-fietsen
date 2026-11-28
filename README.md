@@ -47,6 +47,13 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
     dus de stippellijn is hemelsbreed, niet over de weg.
   - De kaart volgt je en draait mee met de rijrichting; het kompas zet hem
     noord boven. Na verschuiven brengt de locatieknop je terug.
+  - Het volgende knooppunt is paars, op de kaart en in de rij onderin; oranje
+    blijft voor waarschuwingen (van de route af, verkeerde kant op).
+  - Onder het kompas zet een knop de spraak aan of uit (uit = op het scherm;
+    weer aan = de spraakstand van daarvoor) en opent een tweede de
+    instellingen; de navigatie loopt intussen door.
+  - De bronvermelding op de kaart is hier, en bij route wijzigen, niet aan te
+    tikken (te vaak per ongeluk); de bronnen staan bij Over en op de routekaart.
   - Het scherm blijft aan; met het scherm uit of in een andere app loopt de
     navigatie niet door, maar pakt hij je positie weer op als je terugkomt.
 
