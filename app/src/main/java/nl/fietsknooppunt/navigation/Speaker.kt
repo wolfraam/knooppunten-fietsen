@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,6 +80,7 @@ class Speaker(context: Context) {
             } else {
                 VoiceStatus.READY
             }
+            if (_status.value == VoiceStatus.READY) useOfflineVoice(engine)
             val queued = synchronized(waiting) { waiting.toList().also { waiting.clear() } }
             if (_status.value == VoiceStatus.READY) queued.forEach(::speak)
         }
@@ -104,6 +106,42 @@ class Speaker(context: Context) {
             Log.w(TAG, "spraakmachine weigert $id")
             finished()
         }
+    }
+
+    /**
+     * Kiest een Nederlandse stem die op het toestel staat. Een stem die via internet spreekt, valt
+     * midden in een zin weg als het bereik onderweg wegvalt. Zonder offline stem blijft de gewone.
+     */
+    private fun useOfflineVoice(engine: TextToSpeech) {
+        val voices = try {
+            engine.voices.orEmpty()
+        } catch (e: RuntimeException) {
+            // Sommige spraakmachines gooien hier een fout in plaats van een lege lijst te geven.
+            Log.w(TAG, "stemmen opvragen mislukt", e)
+            return
+        }
+        val offline = voices.filter { voice ->
+            voice.locale.language == DUTCH.language &&
+                !voice.isNetworkConnectionRequired &&
+                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in voice.features.orEmpty()
+        }
+        val best = offline.maxWithOrNull(
+            compareBy<Voice>(
+                { it.locale.country == DUTCH.country },
+                { it.quality },
+                { -it.latency },
+            ),
+        )
+        if (best == null) {
+            Log.i(TAG, "geen offline Nederlandse stem, gewone stem blijft (${engine.voice?.name})")
+            return
+        }
+        if (best.name == engine.voice?.name) {
+            Log.i(TAG, "stem ${best.name} is al offline")
+            return
+        }
+        val result = engine.setVoice(best)
+        Log.i(TAG, "stem ${best.name}: ${if (result == TextToSpeech.SUCCESS) "gekozen" else "geweigerd"}")
     }
 
     private fun finished() {

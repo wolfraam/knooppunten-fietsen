@@ -268,6 +268,9 @@ fun EditNodesScreen(viewModel: EditNodesViewModel, onBack: (discarded: Boolean) 
                             if (nav?.nextRef != null && !ui.edit.inserting) {
                                 // Tijdens het navigeren: waar je nu heen fietst, in plaats van de uitleg.
                                 Box(Modifier.weight(1f)) { NextNodeChip(nav.nextRef, nav.distanceToNext) }
+                            } else if (ui.edit.points.isNotEmpty() && !ui.edit.inserting) {
+                                // Na het startknooppunt geen uitleg meer: dat maakt de kaart te druk.
+                                Spacer(Modifier.weight(1f))
                             } else {
                                 InstructionBanner(
                                     edit = ui.edit,
@@ -394,12 +397,12 @@ private fun InstructionBanner(edit: EditState, place: String, onCancel: () -> Un
             } else {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        if (edit.points.isEmpty()) "Tik je startknooppunt" else "Tik waar je heen wilt",
+                        "Tik je startknooppunt",
                         style = MaterialTheme.typography.labelLarge,
                         color = OnOrangeContainer,
                     )
                     Text(
-                        if (edit.points.isEmpty()) "Zoek een plaats met het vergrootglas" else "De knooppunten ertussen vult de app zelf in",
+                        "Zoek een plaats met het vergrootglas",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF56635B),
                     )
