@@ -47,6 +47,13 @@ data class NavigateUiState(
     val ridden: Double = 0.0,
     /** Afgelegde afstand en snelheden van deze rit. */
     val trip: TripStats = TripStats(),
+    /**
+     * Zoveel punten vooraan de opgeslagen route (knooppunt-id's, ook tussenpunten) zijn al gefietst;
+     * die liggen vast bij het aanpassen van de route tijdens het navigeren.
+     */
+    val passedPoints: Int = 0,
+    /** De knooppunt-id's van de route zoals die nu genavigeerd wordt. */
+    val routeNodeIds: List<Long> = emptyList(),
 )
 
 /**
@@ -68,6 +75,10 @@ class NavigationSession(
     private var pending: Triple<Fix, Float?, Float?>? = null
     private var loadJob: Job? = null
     private var meter = TripMeter()
+    /** De knooppunt-id's waaruit het huidige traject is gebouwd. */
+    private var loadedNodeIds: List<Long>? = null
+    /** De laatste positie met koers, om na het opnieuw laden van de route meteen bij te werken. */
+    private var lastFix: Pair<Fix, Float?>? = null
 
     /** Begint met navigeren over [routeId]; loopt die al, dan gaat hij gewoon verder. */
     fun start(routeId: Long) {
@@ -75,17 +86,78 @@ class NavigationSession(
         loadJob?.cancel()
         progress = null
         pending = null
+        lastFix = null
+        loadedNodeIds = null
         meter = TripMeter()
         _state.value = NavigateUiState(routeId = routeId)
         loadJob = scope.launch {
             val network = knooppunten.network()
             val route = dao.get(routeId)
             val track = route?.let { RouteTrack.build(network, it.nodeIds) }?.takeIf { it.knooppunten.size >= 2 }
+            loadedNodeIds = route?.nodeIds
             progress = track?.let(::RouteProgress)
-            _state.update { it.copy(loading = false, routeName = route?.name.orEmpty(), track = track, network = network) }
+            _state.update {
+                it.copy(
+                    loading = false,
+                    routeName = route?.name.orEmpty(),
+                    track = track,
+                    network = network,
+                    routeNodeIds = route?.nodeIds.orEmpty(),
+                )
+            }
             pending?.let { (fix, bearing, speed) -> onLocation(fix, bearing, speed) }
             pending = null
         }
+    }
+
+    /**
+     * Laadt de route opnieuw als die intussen is aangepast (tijdens het navigeren). De rit loopt door:
+     * afgelegde afstand en snelheden blijven, en de plek op de route wordt meegenomen zolang het
+     * stuk waar je bent niet veranderd is. Anders zoekt de navigatie verder vanaf het laatste
+     * knooppunt dat beide routes gemeen hebben.
+     */
+    fun refresh(routeId: Long) {
+        if (_state.value.routeId != routeId || _state.value.loading) return
+        scope.launch {
+            val network = _state.value.network ?: knooppunten.network()
+            val route = dao.get(routeId) ?: return@launch
+            if (_state.value.routeId != routeId || route.nodeIds == loadedNodeIds) return@launch
+            val old = progress
+            val track = RouteTrack.build(network, route.nodeIds)?.takeIf { it.knooppunten.size >= 2 }
+            loadedNodeIds = route.nodeIds
+            progress = track?.let { new ->
+                RouteProgress(new).also { p ->
+                    val along = old?.along
+                    if (old != null && along != null) resumeOn(old, p, along)
+                }
+            }
+            _state.update {
+                it.copy(
+                    routeName = route.name,
+                    track = track,
+                    info = null,
+                    rejoin = null,
+                    wrongWay = false,
+                    arrived = false,
+                    passedPoints = 0,
+                    routeNodeIds = route.nodeIds,
+                )
+            }
+            lastFix?.let { (fix, bearing) -> recompute(fix, bearing) }
+        }
+    }
+
+    /** Zet de voortgang van [old] over op [new], via de knooppunten die vooraan in beide routes gelijk zijn. */
+    private fun resumeOn(old: RouteProgress, new: RouteProgress, along: Double) {
+        val a = old.track.knooppunten
+        val b = new.track.knooppunten
+        var common = 0
+        while (common < a.size && common < b.size && a[common].id == b[common].id) common++
+        if (common == 0) return
+        // Tot en met het laatste gemeenschappelijke knooppunt is het traject hetzelfde.
+        val sameUntil = old.track.nodeAlong[common - 1]
+        val at = if (along <= sameUntil) along else new.track.nodeAlong[common - 1]
+        new.resume(at, old.startAlong)
     }
 
     /** Stopt de navigatie; met [routeId] alleen als die route nog genavigeerd wordt. */
@@ -94,6 +166,8 @@ class NavigationSession(
         loadJob?.cancel()
         progress = null
         pending = null
+        lastFix = null
+        loadedNodeIds = null
         meter = TripMeter()
         _state.value = NavigateUiState(loading = false)
     }
@@ -109,12 +183,18 @@ class NavigationSession(
     fun onLocation(fix: Fix, gpsBearing: Float?, speed: Float? = null) {
         val current = _state.value
         if (current.routeId == null) return
-        val p = progress ?: run {
+        if (progress == null) {
             if (current.loading) pending = Triple(fix, gpsBearing, speed)
             return
         }
-        val now = clock()
-        meter.onFix(fix, speed, now)
+        meter.onFix(fix, speed, clock())
+        lastFix = fix to gpsBearing
+        recompute(fix, gpsBearing)
+    }
+
+    /** Werkt de voortgang en wat er getoond wordt bij voor [fix]. */
+    private fun recompute(fix: Fix, gpsBearing: Float?) {
+        val p = progress ?: return
         p.update(fix, gpsBearing)
         val along = p.along ?: return
         val track = p.track
@@ -134,13 +214,14 @@ class NavigationSession(
             } ?: old.heading
             val arrived = old.arrived || (info.next == null && p.onRoute)
             if (arrived) meter.finish()
+            val started = p.startAlong != null
             old.copy(
                 position = fix,
                 along = along,
                 onRoute = p.onRoute,
                 offset = p.offset,
                 rejoin = rejoin,
-                started = p.startAlong != null,
+                started = started,
                 heading = heading,
                 wrongWay = p.wrongWay && !old.arrived,
                 routeHeading = routeHeading,
@@ -148,7 +229,20 @@ class NavigationSession(
                 arrived = arrived,
                 ridden = if (old.arrived) old.ridden else p.startAlong?.let { (along - it).coerceAtLeast(0.0) } ?: 0.0,
                 trip = meter.stats(),
+                passedPoints = passedPoints(track, info, started, arrived),
             )
+        }
+    }
+
+    /** Hoeveel punten van de opgeslagen route je al gehad hebt: tot en met het knooppunt vóór het volgende. */
+    private fun passedPoints(track: RouteTrack, info: NavInfo, started: Boolean, arrived: Boolean): Int {
+        if (!started) return 0
+        val ids = loadedNodeIds ?: return 0
+        val next = info.next
+        return when {
+            arrived || next == null -> ids.size
+            next == 0 -> 0
+            else -> track.sourceIndex[next - 1] + 1
         }
     }
 }

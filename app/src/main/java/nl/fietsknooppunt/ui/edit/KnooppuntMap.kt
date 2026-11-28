@@ -67,6 +67,8 @@ fun KnooppuntMap(
     /** Waar de kaart was bij het vorige gebruik; beginpunt voor een lege route zonder bekende eigen locatie. */
     lastArea: MapArea?,
     modifier: Modifier = Modifier,
+    /** Tijdens het navigeren: het volgende knooppunt; de kaart begint bij wat er nog komt. */
+    next: Long? = null,
 ) {
     val context = LocalContext.current
     val currentOnTap by rememberUpdatedState(onTap)
@@ -166,7 +168,9 @@ fun KnooppuntMap(
     // Eén keer bij openen: inzoomen op de bestaande route.
     LaunchedEffect(map, network) {
         val m = map ?: return@LaunchedEffect
-        val points = state.points.mapNotNull { network[it] }.map { LatLng(it.lat, it.lon) }.distinct()
+        // Tijdens het navigeren alleen wat er nog komt, vanaf het laatste gefietste knooppunt.
+        val from = (state.locked - 1).coerceAtLeast(0)
+        val points = state.points.drop(from).mapNotNull { network[it] }.map { LatLng(it.lat, it.lon) }.distinct()
         if (points.isEmpty()) return@LaunchedEffect
         mapView.doOnLayout {
             if (points.size == 1) {
@@ -237,7 +241,7 @@ fun KnooppuntMap(
         }
     }
 
-    LaunchedEffect(layers, state) {
+    LaunchedEffect(layers, state, next) {
         val l = layers ?: return@LaunchedEffect
         val manual = state.route.filterNot { it.auto }.mapTo(HashSet()) { it.id }
         val before = state.anchorBefore
@@ -252,6 +256,8 @@ fun KnooppuntMap(
                 suggestions = base?.let { network.neighboursOf(it) }.orEmpty(),
                 gap = if (state.inserting && before != null && after != null) before to after else null,
                 anchors = if (state.inserting) setOfNotNull(before, after) else setOfNotNull(before),
+                passed = state.locked,
+                next = next,
             ),
         )
     }

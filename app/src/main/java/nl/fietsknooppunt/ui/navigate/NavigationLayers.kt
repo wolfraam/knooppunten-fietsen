@@ -69,26 +69,21 @@ import kotlin.math.cos
  */
 class NavigationLayers(
     private val style: Style,
-    private val track: RouteTrack,
+    private var track: RouteTrack,
     network: KnooppuntNetwork,
     private val density: Float,
     private val densityDpi: Int,
 ) {
     /** Overzicht en netwerk rond het beeld, onder alle andere lagen. */
     private val background = NetworkLayers(style, network, "nav")
-    private val routeIds = track.knooppunten.mapTo(HashSet()) { it.id }
+    private var routeIds = track.knooppunten.mapTo(HashSet()) { it.id }
     private val netNodeSource = GeoJsonSource(NET_NODES)
     private val routeSource = GeoJsonSource(ROUTE)
     private val nodeSource = GeoJsonSource(NODES)
     private val positionSource = GeoJsonSource(POSITION)
     private val rejoinSource = GeoJsonSource(REJOIN)
-    // Het hele traject, één keer gezet: zo blijven de richtingspijltjes op hun plek staan.
-    private val directionSource = GeoJsonSource(
-        DIRECTION,
-        Feature.fromGeometry(
-            LineString.fromLngLats((0 until track.vertexCount).map { Point.fromLngLat(track.lon(it), track.lat(it)) }),
-        ),
-    )
+    // Het hele traject, één keer gezet (en opnieuw als de route verandert): zo blijven de richtingspijltjes op hun plek staan.
+    private val directionSource = GeoJsonSource(DIRECTION, wholeTrack(track))
 
     // Alleen opnieuw opbouwen wat echt veranderd is: het traject is de duurste bron.
     private var routeDrawn = false
@@ -240,9 +235,31 @@ class NavigationLayers(
         )
     }
 
+    /**
+     * Route aangepast tijdens het navigeren: vanaf nu dit traject. De volgende [update] tekent het
+     * helemaal opnieuw.
+     */
+    fun setTrack(new: RouteTrack) {
+        if (new === track) return
+        track = new
+        routeIds = new.knooppunten.mapTo(HashSet()) { it.id }
+        directionSource.setGeoJson(wholeTrack(new))
+        routeDrawn = false
+        drawnNodes = null
+        drawNetNodes()
+    }
+
+    private fun wholeTrack(t: RouteTrack): Feature = Feature.fromGeometry(
+        LineString.fromLngLats((0 until t.vertexCount).map { Point.fromLngLat(t.lon(it), t.lat(it)) }),
+    )
+
     /** Laadt het netwerk rond het beeld als dat nodig is; zie [NetworkLayers.updateWindow]. */
     fun updateWindow(view: LatLngBounds, zoom: Double) {
-        if (!background.updateWindow(view, zoom)) return
+        if (background.updateWindow(view, zoom)) drawNetNodes()
+    }
+
+    /** De knooppunten van het netwerk rond het beeld die niet in de route zitten. */
+    private fun drawNetNodes() {
         val features = background.windowNodes.filter { it.id !in routeIds }.map { k ->
             Feature.fromGeometry(Point.fromLngLat(k.lon, k.lat)).apply { addStringProperty(REF, k.ref) }
         }

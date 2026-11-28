@@ -85,13 +85,22 @@ private fun AppNavigation() {
             )
         }
         composable(
-            "route/{id}/knooppunten?nieuw={nieuw}",
-            arguments = idArg + navArgument("nieuw") { type = NavType.BoolType; defaultValue = false },
+            "route/{id}/knooppunten?nieuw={nieuw}&navigeren={navigeren}",
+            arguments = idArg +
+                navArgument("nieuw") { type = NavType.BoolType; defaultValue = false } +
+                navArgument("navigeren") { type = NavType.BoolType; defaultValue = false },
         ) { entry ->
             val id = entry.arguments!!.getLong("id")
             val isNew = entry.arguments!!.getBoolean("nieuw")
+            // Vanuit het navigeren: de navigatie loopt door en neemt de aangepaste route over.
+            val navigating = entry.arguments!!.getBoolean("navigeren")
             val vm: EditNodesViewModel = viewModel(factory = viewModelFactory {
-                initializer { EditNodesViewModel(id, isNew, dao, app.knooppunten, app.plaatsen, app.settings) }
+                initializer {
+                    EditNodesViewModel(
+                        id, isNew, dao, app.knooppunten, app.plaatsen, app.settings,
+                        navigation = if (navigating) app.navigation else null,
+                    )
+                }
             })
             EditNodesScreen(
                 vm,
@@ -113,6 +122,7 @@ private fun AppNavigation() {
                 voiceOn = mode.voice,
                 onVoiceChange = app.settings::setVoiceOn,
                 onSettings = { nav.navigate("instellingen") },
+                onEditRoute = { nav.navigate("route/$id/knooppunten?navigeren=true") },
                 onClose = { nav.popBackStack() },
             )
         }

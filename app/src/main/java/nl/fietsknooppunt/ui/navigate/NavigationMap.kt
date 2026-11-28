@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.doOnLayout
 import kotlinx.coroutines.delay
+import nl.fietsknooppunt.data.Knooppunt
 import nl.fietsknooppunt.data.KnooppuntNetwork
 import nl.fietsknooppunt.navigation.Fix
 import nl.fietsknooppunt.navigation.NavigateUiState
@@ -70,6 +71,8 @@ fun NavigationMap(
     onUserDrag: () -> Unit,
     onUserRotate: () -> Unit,
     onOrientation: (Float) -> Unit,
+    /** Elk nieuw verzoek schuift de kaart naar dat knooppunt (zonder te volgen), om vooruit te kijken. */
+    focus: NodeFocus? = null,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
@@ -213,9 +216,24 @@ fun NavigationMap(
         m.animateCamera(CameraUpdateFactory.newCameraPosition(camera), ANIMATION_MS)
     }
 
+    // Aangetikt knooppunt onderin: het midden van het vrije deel van de kaart, draaiing blijft.
+    LaunchedEffect(map, focus) {
+        val m = map ?: return@LaunchedEffect
+        val k = focus?.knooppunt ?: return@LaunchedEffect
+        val camera = CameraPosition.Builder(m.cameraPosition)
+            .target(LatLng(k.lat, k.lon))
+            .zoom(maxOf(m.cameraPosition.zoom, FOCUS_ZOOM))
+            .padding(0.0, insets.top.toDouble(), 0.0, insets.bottom.toDouble())
+            .build()
+        m.animateCamera(CameraUpdateFactory.newCameraPosition(camera), ANIMATION_MS)
+    }
+
+    // Route aangepast tijdens het navigeren: het nieuwe traject tekenen.
+    LaunchedEffect(layers, track) { layers?.setTrack(track) }
+
     // Richtingspijltjes alleen als je (nog) niet de goede kant op over de route rijdt.
     val showDirection = !ui.onRoute || ui.wrongWay
-    LaunchedEffect(layers, ui.along, ui.position, ui.heading, ui.info?.next, ui.rejoin, showDirection) {
+    LaunchedEffect(layers, track, ui.along, ui.position, ui.heading, ui.info?.next, ui.rejoin, showDirection) {
         layers?.update(ui.along, ui.position, ui.heading, ui.info?.next, ui.rejoin, showDirection)
     }
 
@@ -227,6 +245,9 @@ fun NavigationMap(
         )
     }
 }
+
+/** Verzoek om de kaart naar [knooppunt] te schuiven; [nonce] maakt herhaalde verzoeken uniek. */
+data class NodeFocus(val knooppunt: Knooppunt, val nonce: Long = System.nanoTime())
 
 /** Wat er boven en onder over de kaart ligt, in pixels. */
 private data class MapInsets(val top: Int, val bottom: Int)
@@ -264,6 +285,8 @@ private fun targetBearing(rotation: MapRotation, heading: Float?, map: MapLibreM
 private const val MIN_ZOOM = 6.0
 private const val MAX_ZOOM = 18.5
 private const val FOLLOW_ZOOM = 15.5
+/** Minstens zo ver ingezoomd bij het tonen van een aangetikt knooppunt: de wegen eromheen zijn te zien. */
+private const val FOCUS_ZOOM = 14.0
 private const val ANIMATION_MS = 800
 /** Tijdens het bewegen van de kaart hooguit zo vaak kijken of het netwerk rond het beeld bijgeladen moet worden. */
 private const val WINDOW_CHECK_MS = 500L

@@ -23,6 +23,8 @@ import nl.fietsknooppunt.data.RouteDao
 import nl.fietsknooppunt.data.RouteNames
 import nl.fietsknooppunt.data.autoMask
 import nl.fietsknooppunt.data.points
+import nl.fietsknooppunt.navigation.NavigateUiState
+import nl.fietsknooppunt.navigation.NavigationSession
 
 data class EditNodesUiState(
     val loading: Boolean = true,
@@ -36,6 +38,15 @@ data class EditNodesUiState(
     val search: PlaceSearchState = PlaceSearchState(),
     /** Speld op de laatst gekozen plaats; blijft tot een nieuwe zoekopdracht, een tik erop of het sluiten van het scherm. */
     val pin: PinRequest? = null,
+    /** Geopend vanuit het navigeren en de navigatie loopt nog: wat er nu komt. */
+    val nav: EditNavState? = null,
+)
+
+/** Waar je bent als de route tijdens het navigeren wordt aangepast. */
+data class EditNavState(
+    /** Het volgende knooppunt en de afstand ernaartoe; null zolang de positie nog niet bekend is. */
+    val nextRef: String?,
+    val distanceToNext: Double,
 )
 
 data class PlaceSearchState(
@@ -56,6 +67,8 @@ class EditNodesViewModel(
     private val knooppunten: KnooppuntRepository,
     private val plaatsen: PlaceRepository,
     private val settings: AppSettings,
+    /** Geopend vanuit het navigeren: de lopende navigatie, die na het aanpassen de nieuwe route overneemt. */
+    private val navigation: NavigationSession? = null,
 ) : ViewModel() {
 
     /** Waar de kaart begint als de route nog leeg is: het laatst bekeken gebied, als dat er is. */
@@ -81,6 +94,31 @@ class EditNodesViewModel(
                 routeName = route?.name.orEmpty(),
                 network = network,
                 edit = EditState(route = route?.points().orEmpty()),
+            )
+            navigation?.state?.collect(::onNavigation)
+        }
+    }
+
+    /** Navigatie geopend: wat je gefietst hebt ligt vast, en het volgende knooppunt staat op de kaart. */
+    private fun onNavigation(nav: NavigateUiState) {
+        if (nav.routeId != routeId || nav.track == null) {
+            _state.update { it.copy(nav = null, edit = it.edit.copy(locked = 0)) }
+            return
+        }
+        val info = nav.info
+        val next = info?.next?.let { nav.track.knooppunten[it].ref }
+        _state.update { ui ->
+            val edit = ui.edit
+            val passed = nav.passedPoints.coerceAtMost(edit.route.size)
+            // De navigatie kent nog de route van vóór het aanpassen: alleen vastzetten wat in beide hetzelfde is.
+            val same = nav.routeNodeIds.size >= passed && (0 until passed).all { nav.routeNodeIds[it] == edit.points[it] }
+            val locked = if (same) passed else edit.locked
+            var newEdit = edit.copy(locked = locked)
+            val at = newEdit.insertAt
+            if (at != null && at < locked) newEdit = RouteEditor.setInsertPosition(newEdit, at)
+            ui.copy(
+                nav = EditNavState(nextRef = next, distanceToNext = info?.distanceToNext ?: 0.0),
+                edit = newEdit,
             )
         }
     }
@@ -223,6 +261,15 @@ class EditNodesViewModel(
         if (discard) {
             viewModelScope.launch {
                 withContext(NonCancellable) { writeLock.withLock { dao.delete(routeId) } }
+            }
+        }
+        if (navigation != null) {
+            // Na de laatste schrijfactie de navigatie de aangepaste route laten oppakken.
+            viewModelScope.launch {
+                withContext(NonCancellable) {
+                    writeLock.withLock { }
+                    navigation.refresh(routeId)
+                }
             }
         }
         onDone(discard)

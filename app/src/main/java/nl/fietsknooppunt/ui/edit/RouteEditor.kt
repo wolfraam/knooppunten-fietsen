@@ -25,19 +25,33 @@ fun interface Router {
  * @param insertAt waar het volgende knooppunt komt: index in [route], of `null` voor "achteraan".
  * @param history eerdere versies van [route], voor ongedaan maken.
  * @param lastAdded index van het laatst toegevoegde punt (om het even op te laten lichten).
+ * @param locked zoveel punten vooraan liggen vast: tijdens het navigeren al gefietst. Die worden niet
+ *   verwijderd of vervangen; het laatste ervan geldt als vast punt waar het komende stuk op aansluit,
+ *   ook als het een automatisch tussenpunt is.
  */
 data class EditState(
     val route: List<RoutePoint> = emptyList(),
     val insertAt: Int? = null,
     val history: List<List<RoutePoint>> = emptyList(),
     val lastAdded: Int? = null,
+    val locked: Int = 0,
 ) {
     /** De knooppunt-id's van de route, in volgorde. */
     val points: List<Long> = route.map { it.id }
 
+    /** Index van het laatste vaste punt (geldt als zelfgekozen), of -1. */
+    val pinned: Int get() = locked.coerceAtMost(route.size) - 1
+
     /** De werkelijke invoegpositie, 0..points.size. */
     val position: Int get() = insertAt ?: points.size
-    val canUndo: Boolean get() = history.isNotEmpty()
+    /** Er is een vorige versie, en daarin liep wat je intussen gefietst hebt hetzelfde. */
+    val canUndo: Boolean get() = history.lastOrNull()?.let(::startsWithLocked) == true
+
+    /** [other] begint met dezelfde vaste punten als deze route. */
+    fun startsWithLocked(other: List<RoutePoint>): Boolean {
+        val n = locked.coerceAtMost(route.size)
+        return other.size >= n && (0 until n).all { other[it].id == route[it].id }
+    }
 
     /** Het knooppunt direct vóór en na de invoegpositie (kan een automatisch punt zijn). */
     val before: Long? get() = points.getOrNull(position - 1)
@@ -47,13 +61,13 @@ data class EditState(
     val inserting: Boolean get() = insertAt != null
 
     /** Index van het zelfgekozen punt vóór de invoegpositie, of -1. */
-    val anchorBeforeIndex: Int get() = route.manualBefore(position)
+    val anchorBeforeIndex: Int get() = route.manualBefore(position, pinned)
 
     /**
      * Index van het eerste zelfgekozen punt vanaf de invoegpositie, of de lengte van de route.
      * De automatische punten tussen [anchorBeforeIndex] en deze index worden bij invoegen opnieuw berekend.
      */
-    val anchorAfterIndex: Int get() = route.manualFrom(position)
+    val anchorAfterIndex: Int get() = route.manualFrom(position, pinned)
 
     /** De zelfgekozen punten waar het nieuwe knooppunt tussen komt. */
     val anchorBefore: Long? get() = route.getOrNull(anchorBeforeIndex)?.id
@@ -86,8 +100,8 @@ object RouteEditor {
     fun add(state: EditState, id: Long, router: Router? = null): AddResult {
         val route = state.route
         val pos = state.position
-        val p = route.manualBefore(pos)
-        val q = route.manualFrom(pos)
+        val p = route.manualBefore(pos, state.pinned)
+        val q = route.manualFrom(pos, state.pinned)
         val prev = route.getOrNull(p)?.id
         val next = route.getOrNull(q)?.id
         if (prev == id || next == id) return AddResult.SameAsNeighbour
@@ -121,10 +135,11 @@ object RouteEditor {
      */
     fun remove(state: EditState, index: Int, router: Router? = null): RemoveResult {
         val route = state.route
-        if (index !in route.indices) return RemoveResult(state)
+        // Al gefietst: ligt vast.
+        if (index !in route.indices || index < state.locked) return RemoveResult(state)
         val point = route[index]
-        val p = route.manualBefore(index)
-        val q = route.manualFrom(index + 1)
+        val p = route.manualBefore(index, state.pinned)
+        val q = route.manualFrom(index + 1, state.pinned)
         val prev = route.getOrNull(p)?.id
         val next = route.getOrNull(q)?.id
         var rerouted = false
@@ -159,7 +174,7 @@ object RouteEditor {
 
     /** Tussenvoegen direct na het zelfgekozen punt op [index] (en de automatische punten erna). */
     fun insertAfter(state: EditState, index: Int): EditState =
-        setInsertPosition(state, state.route.manualFrom(index + 1))
+        setInsertPosition(state, state.route.manualFrom(index + 1, state.pinned))
 
     /** Tussenvoegen vóór het begin van de route. */
     fun insertAtStart(state: EditState): EditState = setInsertPosition(state, 0)
@@ -167,14 +182,16 @@ object RouteEditor {
     /** Stopt met tussenvoegen: het volgende knooppunt komt weer achteraan. */
     fun appendAtEnd(state: EditState): EditState = setInsertPosition(state, state.points.size)
 
-    /** Zet de invoegpositie; [index] gelijk aan de lengte betekent "achteraan". */
+    /** Zet de invoegpositie; [index] gelijk aan de lengte betekent "achteraan". Nooit tussen de vaste punten. */
     fun setInsertPosition(state: EditState, index: Int): EditState {
-        val clamped = index.coerceIn(0, state.points.size)
+        val clamped = index.coerceIn(state.locked.coerceAtMost(state.points.size), state.points.size)
         return state.copy(insertAt = if (clamped == state.points.size) null else clamped, lastAdded = null)
     }
 
     fun undo(state: EditState): EditState {
         val previous = state.history.lastOrNull() ?: return state
+        // Niet terug naar een versie waarin wat je intussen gefietst hebt anders liep.
+        if (!state.startsWithLocked(previous)) return state
         return state.copy(route = previous, insertAt = null, history = state.history.dropLast(1), lastAdded = null)
     }
 
@@ -188,16 +205,16 @@ object RouteEditor {
     private fun EditState.pushHistory(): List<List<RoutePoint>> = (history + listOf(route)).takeLast(MAX_HISTORY)
 }
 
-/** Index van het laatste zelfgekozen punt vóór [index], of -1. */
-internal fun List<RoutePoint>.manualBefore(index: Int): Int {
+/** Index van het laatste zelfgekozen punt vóór [index], of -1. Het punt op [pinned] telt als zelfgekozen. */
+internal fun List<RoutePoint>.manualBefore(index: Int, pinned: Int = -1): Int {
     var i = index - 1
-    while (i >= 0 && this[i].auto) i--
+    while (i >= 0 && this[i].auto && i != pinned) i--
     return i
 }
 
-/** Index van het eerste zelfgekozen punt vanaf [index], of de lengte van de lijst. */
-internal fun List<RoutePoint>.manualFrom(index: Int): Int {
+/** Index van het eerste zelfgekozen punt vanaf [index], of de lengte van de lijst. Het punt op [pinned] telt als zelfgekozen. */
+internal fun List<RoutePoint>.manualFrom(index: Int, pinned: Int = -1): Int {
     var i = index
-    while (i < size && this[i].auto) i++
+    while (i < size && this[i].auto && i != pinned) i++
     return i
 }

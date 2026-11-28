@@ -88,9 +88,14 @@ class EditMapLayers(
         val gap: Pair<Long, Long>? = null,
         /** Knooppunten waar het volgende knooppunt naast komt: oranje ring. */
         val anchors: Set<Long> = emptySet(),
+        /** Tijdens het navigeren: zoveel punten vooraan [route] zijn gefietst (grijs). */
+        val passed: Int = 0,
+        /** Tijdens het navigeren: het volgende knooppunt (wit bordje met groene rand). */
+        val next: Long? = null,
     )
 
     private val routeSource = GeoJsonSource(ROUTE)
+    private val passedSource = GeoJsonSource(PASSED)
     private val gapSource = GeoJsonSource(GAP)
     private val nodeSource = GeoJsonSource(NODES)
     private val pinSource = GeoJsonSource(PIN)
@@ -103,11 +108,12 @@ class EditMapLayers(
     private val images = HashSet<String>()
 
     init {
-        listOf(routeSource, gapSource, nodeSource, pinSource, locationSource).forEach(style::addSource)
+        listOf(routeSource, passedSource, gapSource, nodeSource, pinSource, locationSource).forEach(style::addSource)
 
         // Het netwerk zelf (overzicht en lijnen) staat in [background], onder deze lagen.
         style.addLayer(line("bewerk-route-rand", ROUTE, WHITE, 8f))
         style.addLayer(line("bewerk-route", ROUTE, GREEN, 4f))
+        style.addLayer(line("bewerk-gehad", PASSED, GREY, 4f))
         style.addLayer(line("bewerk-gat-rand", GAP, WHITE, 8f))
         style.addLayer(
             LineLayer("bewerk-gat", GAP).withProperties(
@@ -184,6 +190,9 @@ class EditMapLayers(
         val old = marks
         marks = new
         if (new.route != old.route) routeSource.setGeoJson(routeFeature(new.route))
+        if (new.route != old.route || new.passed != old.passed) {
+            passedSource.setGeoJson(routeFeature(new.route.take(new.passed)))
+        }
         if (new.gap != old.gap) {
             val features = new.gap?.let { (a, b) ->
                 val ka = network[a]; val kb = network[b]
@@ -253,21 +262,34 @@ class EditMapLayers(
         val m = marks
         val steps = HashMap<Long, MutableList<Int>>()
         m.route.forEachIndexed { i, id -> steps.getOrPut(id) { mutableListOf() }.add(i + 1) }
+        // Gefietst: alleen als het knooppunt verderop niet nog eens in de route zit.
+        val passed = m.route.indices.filter { it < m.passed }.map { m.route[it] }.toSet() -
+            m.route.drop(m.passed).toSet()
 
         val features = shownNodes().values.map { k ->
             val inRoute = k.id in steps
             val auto = k.id in m.autoOnly
+            val isNext = k.id == m.next
+            val isPassed = k.id in passed
             val fill = when {
+                isNext -> WHITE
+                isPassed -> GREY
                 auto -> AUTO_FILL
                 inRoute -> GREEN
                 else -> WHITE
             }
             val border = when {
                 k.id in m.anchors -> ORANGE
+                isPassed && !isNext -> GREY
                 inRoute || k.id in m.suggestions -> GREEN
                 else -> NODE_BORDER
             }
-            val ink = if (inRoute && !auto) WHITE else INK
+            val ink = when {
+                isNext -> GREEN
+                isPassed -> WHITE
+                inRoute && !auto -> WHITE
+                else -> INK
+            }
             val badge = steps[k.id]?.joinToString("·")
             Feature.fromGeometry(Point.fromLngLat(k.lon, k.lat)).apply {
                 addStringProperty(IMAGE, nodeImage(k.ref, fill, border, ink, badge))
@@ -416,6 +438,7 @@ class EditMapLayers(
         const val MIN_ZOOM_NETWORK = NetworkLayers.MIN_ZOOM_NETWORK
 
         private const val ROUTE = "bewerk-route"
+        private const val PASSED = "bewerk-gehad"
         private const val GAP = "bewerk-gat"
         private const val NODES = "bewerk-knooppunten"
         private const val PIN = "bewerk-speld"
@@ -437,6 +460,8 @@ class EditMapLayers(
         private const val EARTH_CIRCUMFERENCE = 40_075_016.686
 
         private const val GREEN = 0xFF1E7348.toInt()
+        /** Gefietst, zoals bij het navigeren. */
+        private const val GREY = 0xFF9AA59F.toInt()
         private const val ORANGE = 0xFFC2410C.toInt()
         private const val INK = 0xFF17211B.toInt()
         private const val WHITE = 0xFFFFFFFF.toInt()

@@ -218,4 +218,54 @@ class RouteEditorTest {
         assertEquals(listOf(10L, 20L, 30L, 35L, 45L, 50L), s.points)
         assertFalse(s.inserting)
     }
+
+    // Tijdens het navigeren: wat gefietst is ligt vast.
+
+    @Test
+    fun lockedPointsCannotBeRemoved() {
+        val s = tenToFifty().copy(locked = 3)
+        assertEquals(s.route, RouteEditor.remove(s, 0, router).state.route)
+        assertEquals(s.route, RouteEditor.remove(s, 2, router).state.route)
+    }
+
+    @Test
+    fun insertPositionStaysAfterLockedPoints() {
+        val s = tenToFifty().copy(locked = 3)
+        assertEquals(3, RouteEditor.insertAtStart(s).position)
+        assertEquals(3, RouteEditor.setInsertPosition(s, 1).position)
+    }
+
+    @Test
+    fun lastLockedAutoPointActsAsAnchor() {
+        // 10 gekozen, 20 en 30 tussenpunten, gefietst tot en met 30.
+        val s = tenToFifty().copy(locked = 3)
+        val inserting = RouteEditor.insertAfter(s, 2)
+        assertEquals(30L, inserting.anchorBefore)
+        assertEquals(50L, inserting.anchorAfter)
+        val result = added(RouteEditor.add(inserting, 45, router))
+        assertEquals(listOf(10L, 20L, 30L, 35L, 45L, 50L), result.points)
+        // Het gefietste deel is onveranderd, ook of het tussenpunten waren.
+        assertEquals(s.route.take(3), result.route.take(3))
+    }
+
+    @Test
+    fun avoidingAheadReroutesFromLastLockedPoint() {
+        val s = tenToFifty().copy(locked = 3)
+        val result = RouteEditor.remove(s, 3, router)
+        assertTrue(result.rerouted)
+        assertEquals(listOf(10L, 20L, 30L, 35L, 45L, 50L), result.state.points)
+        assertEquals(s.route.take(3), result.state.route.take(3))
+    }
+
+    @Test
+    fun undoKeepsWhatWasRidden() {
+        // De vorige versie (alleen 10) loopt anders dan wat al gefietst is: niet terug.
+        val s = tenToFifty().copy(locked = 3)
+        assertFalse(s.canUndo)
+        assertEquals(s.route, RouteEditor.undo(s).route)
+        // Een wijziging na het gefietste deel kan wel terug.
+        val changed = RouteEditor.remove(s, 3, router).state
+        assertTrue(changed.canUndo)
+        assertEquals(s.route, RouteEditor.undo(changed).route)
+    }
 }

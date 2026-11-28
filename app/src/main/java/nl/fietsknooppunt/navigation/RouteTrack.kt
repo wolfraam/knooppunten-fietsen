@@ -36,6 +36,8 @@ class RouteTrack private constructor(
     val knooppunten: List<Knooppunt>,
     /** Afstand langs het traject tot elk knooppunt van [knooppunten]. */
     val nodeAlong: DoubleArray,
+    /** Per knooppunt van [knooppunten] de plek in de lijst waaruit het traject is gebouwd. */
+    val sourceIndex: IntArray,
 ) {
     val length: Double get() = along.last()
     val vertexCount: Int get() = along.size
@@ -199,9 +201,13 @@ class RouteTrack private constructor(
         /** Het traject langs [nodeIds]; null als geen enkel knooppunt bekend is. */
         fun build(network: KnooppuntNetwork, nodeIds: List<Long>): RouteTrack? {
             val nodes = ArrayList<Knooppunt>()
-            for (id in nodeIds) {
+            val source = ArrayList<Int>()
+            for ((index, id) in nodeIds.withIndex()) {
                 val k = network[id] ?: continue
-                if (nodes.lastOrNull()?.id != k.id) nodes.add(k)
+                if (nodes.lastOrNull()?.id != k.id) {
+                    nodes.add(k)
+                    source.add(index)
+                }
             }
             if (nodes.isEmpty()) return null
 
@@ -225,7 +231,7 @@ class RouteTrack private constructor(
                 add(b.lat, b.lon)
                 nodeAlong[i] = dist.last()
             }
-            return RouteTrack(pts.toDoubleArray(), dist.toDoubleArray(), nodes, nodeAlong)
+            return RouteTrack(pts.toDoubleArray(), dist.toDoubleArray(), nodes, nodeAlong, source.toIntArray())
         }
 
         /** Begin-koers van (lat1, lon1) naar (lat2, lon2) in graden vanaf noord, 0 tot 360. */
@@ -293,6 +299,15 @@ class RouteProgress(val track: RouteTrack) {
      * rit), wordt eerst naar het begin gestuurd in plaats van meteen aangekomen te zijn.
      */
     private val endZone = track.length - minOf(END_ZONE_M, track.length / 2)
+
+    /**
+     * Gaat verder op een aangepaste route: [along] is waar je op dit traject bent, [startAlong] waar
+     * je voor het eerst op de route was. De volgende [update] zoekt vanaf daar.
+     */
+    fun resume(along: Double, startAlong: Double?) {
+        this.along = along.coerceIn(0.0, track.length)
+        this.startAlong = startAlong?.coerceAtMost(this.along!!)
+    }
 
     /** Nieuwe positie; [gpsBearing] is de koers van het toestel als het (snel genoeg) beweegt. */
     fun update(fix: Fix, gpsBearing: Float? = null) {

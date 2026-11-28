@@ -50,6 +50,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -72,6 +73,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -88,7 +90,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -136,6 +137,8 @@ fun NavigateScreen(
     voiceOn: Boolean,
     onVoiceChange: (Boolean) -> Unit,
     onSettings: () -> Unit,
+    /** Route aanpassen terwijl de navigatie doorloopt. */
+    onEditRoute: () -> Unit,
     onClose: () -> Unit,
 ) {
     val ui by viewModel.state.collectAsStateWithLifecycle()
@@ -145,6 +148,8 @@ fun NavigateScreen(
     var rotation by remember { mutableStateOf(MapRotation.HEADING_UP) }
     var follow by remember { mutableStateOf(true) }
     var mapOrientation by remember { mutableFloatStateOf(0f) }
+    /** Knooppunt dat onderin is aangetikt: de kaart schuift ernaartoe om vooruit te kijken. */
+    var focus by remember { mutableStateOf<NodeFocus?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         askedOnce = true
@@ -231,6 +236,7 @@ fun NavigateScreen(
                 onUserDrag = { follow = false },
                 onUserRotate = { rotation = MapRotation.FREE },
                 onOrientation = { mapOrientation = it },
+                focus = focus,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = topInset, bottom = bottomInset),
             )
@@ -288,6 +294,14 @@ fun NavigateScreen(
                     savePanelCollapsed(context, !it)
                 },
                 onClose = viewModel::stop,
+                onEditRoute = onEditRoute,
+                onShowNode = { i ->
+                    val k = track?.knooppunten?.getOrNull(i)
+                    if (k != null) {
+                        follow = false
+                        focus = NodeFocus(k)
+                    }
+                },
                 modifier = Modifier.onSizeChanged { bottomInset = with(density) { it.height.toDp() } },
             )
         }
@@ -488,6 +502,8 @@ private fun BottomPanel(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onClose: () -> Unit,
+    onEditRoute: () -> Unit,
+    onShowNode: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val track = ui.track
@@ -567,7 +583,11 @@ private fun BottomPanel(
                 Box(
                     Modifier.onSizeChanged { if (open) expandedHeight = it.height else collapsedHeight = it.height },
                 ) {
-                    if (open) ExpandedPanel(ui, onClose, topPadding = if (collapsible) 0.dp else 16.dp) else CollapsedPanel(ui, onClose)
+                    if (open) {
+                        ExpandedPanel(ui, onClose, onEditRoute, onShowNode, topPadding = if (collapsible) 0.dp else 16.dp)
+                    } else {
+                        CollapsedPanel(ui, onClose)
+                    }
                 }
             }
             // Ruimte die erbij komt als het paneel omhoog wordt gesleept.
@@ -581,7 +601,13 @@ private fun BottomPanel(
 }
 
 @Composable
-private fun ExpandedPanel(ui: NavigateUiState, onClose: () -> Unit, topPadding: Dp) {
+private fun ExpandedPanel(
+    ui: NavigateUiState,
+    onClose: () -> Unit,
+    onEditRoute: () -> Unit,
+    onShowNode: (Int) -> Unit,
+    topPadding: Dp,
+) {
     val track = ui.track
     val info = ui.info
     Column(
@@ -607,18 +633,43 @@ private fun ExpandedPanel(ui: NavigateUiState, onClose: () -> Unit, topPadding: 
             }
         }
         val next = info?.next
-        if (track != null && next != null && !ui.arrived) NodeStrip(track, next)
+        if (track != null && next != null && !ui.arrived) NodeStrip(track, next, onShowNode)
         // Ritgegevens vanaf de eerste positie.
         if (ui.position != null) TripTiles(ui.trip)
-        OutlinedButton(
-            onClick = onClose,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(14.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-        ) {
-            Icon(painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(closeLabel(ui), modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Aanpassen kan zolang er nog iets te fietsen is; de navigatie loopt intussen door.
+            if (track != null && !ui.arrived) {
+                FilledTonalButton(
+                    onClick = onEditRoute,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                ) {
+                    Icon(painterResource(R.drawable.ic_edit), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(
+                        "Route aanpassen",
+                        modifier = Modifier.padding(start = 8.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = onClose,
+                modifier = Modifier.weight(1f).height(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_close), contentDescription = null, modifier = Modifier.size(18.dp))
+                Text(closeLabel(ui), modifier = Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleSmall)
+            }
         }
     }
 }
@@ -672,9 +723,11 @@ private fun currentSpeed(trip: TripStats) = if (trip.finished) "–" else trip.s
 /**
  * De knooppunten rond waar je bent op een rij: hooguit twee gehad (grijs), het volgende (wit bordje met groene rand,
  * zoals op de kaart) en wat er daarna komt (groen); past niet alles, dan eindigt de rij met "+N".
+ * Tikken op een knooppunt laat het op de kaart zien ([onShow] met de index in de route); "+N" toont het eerste
+ * knooppunt dat niet meer in de rij past.
  */
 @Composable
-private fun NodeStrip(track: RouteTrack, next: Int) {
+private fun NodeStrip(track: RouteTrack, next: Int, onShow: (Int) -> Unit) {
     val nodes = track.knooppunten
     val first = next - minOf(next, 2)
     var last = minOf(nodes.lastIndex, first + STRIP_SLOTS - 1)
@@ -688,15 +741,10 @@ private fun NodeStrip(track: RouteTrack, next: Int) {
     val line = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
-    val description = buildString {
-        append("Volgende knooppunt ${nodes[next].ref}")
-        val then = (next + 1..last).map { nodes[it].ref }
-        if (then.isNotEmpty()) append(", daarna ${then.joinToString(", ")}")
-        if (more > 0) append(" en nog $more")
-    }
-    Box(Modifier.fillMaxWidth().height(42.dp).clearAndSetSemantics { contentDescription = description }) {
+    Box(Modifier.fillMaxWidth().height(STRIP_TOUCH)) {
         Canvas(Modifier.matchParentSize()) {
-            val inset = 14.dp.toPx()
+            // Midden van het eerste en laatste aantikvlak.
+            val inset = (STRIP_TOUCH / 2).toPx()
             val y = size.height / 2
             val stroke = 4.dp.toPx()
             val end = size.width - inset
@@ -711,29 +759,50 @@ private fun NodeStrip(track: RouteTrack, next: Int) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for (i in first..last) {
-                when {
-                    i < next -> NodeBadge(nodes[i].ref, size = 28.dp, fontSize = 11.sp, fill = PASSED_GREY, textColor = Color.White)
-                    i == next -> Box(
-                        Modifier.size(42.dp).background(Green.copy(alpha = 0.3f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        NodeBadge(nodes[i].ref, size = 36.dp, fontSize = 13.sp, fill = Color.White, textColor = Green, border = Green, borderWidth = 3.dp)
+                val ref = nodes[i].ref
+                val label = when {
+                    i < next -> "Knooppunt $ref, gehad"
+                    i == next -> "Volgende knooppunt $ref"
+                    else -> "Knooppunt $ref"
+                }
+                StripSlot(label, onClick = { onShow(i) }) {
+                    when {
+                        i < next -> NodeBadge(ref, size = 28.dp, fontSize = 11.sp, fill = PASSED_GREY, textColor = Color.White)
+                        i == next -> Box(
+                            Modifier.size(42.dp).background(Green.copy(alpha = 0.3f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            NodeBadge(ref, size = 36.dp, fontSize = 13.sp, fill = Color.White, textColor = Green, border = Green, borderWidth = 3.dp)
+                        }
+                        else -> NodeBadge(ref, size = 28.dp, fontSize = 11.sp, fill = primary, textColor = onPrimary)
                     }
-                    else -> NodeBadge(nodes[i].ref, size = 28.dp, fontSize = 11.sp, fill = primary, textColor = onPrimary)
                 }
             }
             if (more > 0) {
-                NodeBadge(
-                    "+$more",
-                    size = 28.dp,
-                    fontSize = 10.sp,
-                    fill = MaterialTheme.colorScheme.surface,
-                    textColor = primary,
-                    border = primary,
-                )
+                StripSlot("Nog $more knooppunten, toon knooppunt ${nodes[last + 1].ref}", onClick = { onShow(last + 1) }) {
+                    NodeBadge(
+                        "+$more",
+                        size = 28.dp,
+                        fontSize = 10.sp,
+                        fill = MaterialTheme.colorScheme.surface,
+                        textColor = primary,
+                        border = primary,
+                    )
+                }
             }
         }
     }
+}
+
+/** Aantikbaar vlak van 44dp rond een bordje in de rij knooppunten. */
+@Composable
+private fun StripSlot(label: String, onClick: () -> Unit, content: @Composable () -> Unit) {
+    Box(
+        Modifier.size(STRIP_TOUCH).clip(CircleShape)
+            .clickable(onClickLabel = "Toon op de kaart", onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }
 
 /** Afgelegd, snelheid nu en gemiddeld (stilstand telt niet mee), elk in een eigen vakje. */
@@ -761,6 +830,8 @@ private fun TripValue(label: String, value: String, modifier: Modifier = Modifie
 private val PASSED_GREY = Color(0xFF9AA59F) // = NavigationLayers.GREY
 /** Zoveel vakjes in de rij knooppunten. */
 private const val STRIP_SLOTS = 6
+/** Hoogte en breedte van het aantikvlak per knooppunt in de rij. */
+private val STRIP_TOUCH = 44.dp
 /** Zo ver slepen klapt het paneel bij loslaten in of uit. */
 private val DRAG_COMMIT_DP = 48.dp
 /** Zo snel vegen klapt het paneel om, ook als het nog maar een klein stukje is gesleept. */
