@@ -243,7 +243,7 @@ private fun Welcome(onCreate: () -> Unit, modifier: Modifier = Modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Fietsen van knooppunt naar knooppunt", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "Stel een route samen uit de genummerde knooppunten op de fietsbordjes, en laat je erlangs leiden.",
+                "Stel een route samen uit de knooppunten, en laat je erlangs leiden.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

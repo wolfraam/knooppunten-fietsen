@@ -385,7 +385,7 @@ private fun InstructionBanner(edit: EditState, place: String, onCancel: () -> Un
                         color = OnOrangeContainer,
                     )
                     Text(
-                        if (edit.points.isEmpty()) "Zoek een plaats met het vergrootglas, of zoom in" else "De knooppunten ertussen vult de app zelf in",
+                        if (edit.points.isEmpty()) "Zoek een plaats met het vergrootglas" else "De knooppunten ertussen vult de app zelf in",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF56635B),
                     )
