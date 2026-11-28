@@ -53,17 +53,30 @@ class RouteThumbnails(context: Context) {
     private val snapshots = Mutex()
     private val main = Handler(Looper.getMainLooper())
 
-    /** Kaartje van [track] van [width] × [height] pixels; [key] verandert als de route verandert. */
-    suspend fun get(key: String, track: RouteTrack, width: Int, height: Int, density: Float): Bitmap {
-        val name = "$key-${width}x$height"
+    /**
+     * Kaartje van [track] van [width] × [height] pixels; [key] verandert als de route verandert.
+     * [coverTop] en [coverBottom] (pixels) worden bedekt door iets anders (statusbalk, paneel): het
+     * traject past dan in het stuk daartussen, de kaart loopt eronder door.
+     */
+    suspend fun get(
+        key: String,
+        track: RouteTrack,
+        width: Int,
+        height: Int,
+        density: Float,
+        coverTop: Int = 0,
+        coverBottom: Int = 0,
+    ): Bitmap {
+        val size = "-${width}x$height" + if (coverTop != 0 || coverBottom != 0) "-t${coverTop}b$coverBottom" else ""
+        val name = "$key$size"
         memory.get(name)?.let { return it }
         return renders.withPermit {
             memory.get(name) ?: withContext(Dispatchers.IO) {
                 val file = File(thumbDir, "$name.png")
                 file.takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
-                    ?: render(track, width, height, density).let { (bitmap, complete) ->
+                    ?: render(track, width, height, density, coverTop, coverBottom).let { (bitmap, complete) ->
                         // Alleen bewaren als de kaart gelukt is; anders later opnieuw proberen.
-                        if (complete) save(key, file, bitmap, "-${width}x$height.png")
+                        if (complete) save(key, file, bitmap, "$size.png")
                         bitmap
                     }
             }.also { memory.put(name, it) }
@@ -82,7 +95,14 @@ class RouteThumbnails(context: Context) {
     }
 
     /** Het kaartje, en of de achtergrondkaart gelukt is. */
-    private suspend fun render(track: RouteTrack, width: Int, height: Int, density: Float): Pair<Bitmap, Boolean> {
+    private suspend fun render(
+        track: RouteTrack,
+        width: Int,
+        height: Int,
+        density: Float,
+        coverTop: Int,
+        coverBottom: Int,
+    ): Pair<Bitmap, Boolean> {
         // Web Mercator, genormaliseerd naar 0…1.
         var minX = Double.MAX_VALUE; var maxX = -Double.MAX_VALUE
         var minY = Double.MAX_VALUE; var maxY = -Double.MAX_VALUE
@@ -95,20 +115,23 @@ class RouteThumbnails(context: Context) {
         }
         val pad = PADDING_DP * density
         // Pixels per genormaliseerde eenheid zodat het traject past, binnen redelijke zoomniveaus.
-        val fit = min((width - 2 * pad) / (maxX - minX), (height - 2 * pad) / (maxY - minY))
+        val visible = height - coverTop - coverBottom
+        val fit = min((width - 2 * pad) / (maxX - minX), (visible - 2 * pad) / (maxY - minY))
         val fitZoom = log2(fit / density / TILE).coerceIn(MIN_ZOOM, MAX_FIT_ZOOM)
         val scale = TILE * 2.0.pow(fitZoom) * density
         val cx = (minX + maxX) / 2
         val cy = (minY + maxY) / 2
         fun px(x: Double) = (width / 2.0 + (x - cx) * scale).toFloat()
-        fun py(y: Double) = (height / 2.0 + (y - cy) * scale).toFloat()
+        /** Het traject zit midden in het zichtbare stuk, dat kan uit het midden van het kaartje liggen. */
+        val shift = (coverTop - coverBottom) / 2.0
+        fun py(y: Double) = (height / 2.0 + shift + (y - cy) * scale).toFloat()
 
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(BACKGROUND)
 
         // Zelfde projectie als MapLibre: tegels van 512 px, dus zoom één lager dan bij 256 px.
-        val center = LatLng(latitude(cy), cx * 360.0 - 180.0)
+        val center = LatLng(latitude(cy - shift / scale), cx * 360.0 - 180.0)
         val map = snapshot(width, height, density, center, fitZoom - 1)
         val complete = map != null
         if (map != null) {
