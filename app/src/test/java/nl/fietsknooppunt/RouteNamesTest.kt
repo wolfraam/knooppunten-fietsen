@@ -52,4 +52,15 @@ class RouteNamesTest {
         assertEquals("Gehucht", only.nearest(52.81, 6.51)?.name)
         assertNull(only.nearest(53.5, 6.5))
     }
+
+    @Test
+    fun districtsDoNotNameRoutes() {
+        val utrecht = PlaceIndex(
+            listOf(
+                Place("Utrecht", PlaceKind.CITY, "Utrecht", 52.0908, 5.1222),
+                Place("Lunetten", PlaceKind.DISTRICT, "Utrecht", 52.0624, 5.1355, city = "Utrecht"),
+            ),
+        )
+        assertEquals("Utrecht", utrecht.nearest(52.0624, 5.1355)?.name)
+    }
 }

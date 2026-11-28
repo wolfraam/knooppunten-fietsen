@@ -33,7 +33,8 @@ object RouteNames {
 
 /**
  * De plaats die bij ([lat], [lon]) hoort: liefst een stad, plaats of dorp binnen [preferKm];
- * anders wat er het dichtst bij ligt binnen [maxKm] (ook een buurtschap); anders null.
+ * anders wat er het dichtst bij ligt binnen [maxKm] (ook een buurtschap); anders null. Wijken
+ * tellen niet mee: een route vanuit Lunetten heet naar Utrecht.
  */
 fun PlaceIndex.nearest(lat: Double, lon: Double, preferKm: Double = 4.0, maxKm: Double = 8.0): Place? {
     val cosLat = cos(Math.toRadians(lat))
@@ -47,6 +48,7 @@ fun PlaceIndex.nearest(lat: Double, lon: Double, preferKm: Double = 4.0, maxKm: 
     var bestAny: Place? = null
     var bestAnyKm = Double.MAX_VALUE
     for (p in places) {
+        if (p.kind == PlaceKind.DISTRICT) continue
         val d = km(p)
         if (d < bestAnyKm) { bestAny = p; bestAnyKm = d }
         if (p.kind != PlaceKind.HAMLET && d < bestNamedKm) { bestNamed = p; bestNamedKm = d }

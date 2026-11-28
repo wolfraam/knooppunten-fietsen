@@ -8,6 +8,8 @@ enum class PlaceKind(val label: String) {
     TOWN("Plaats"),
     VILLAGE("Dorp"),
     HAMLET("Buurtschap"),
+    /** Wijk van een stad of dorp ([Place.city]), zoals Lunetten in Utrecht. */
+    DISTRICT("Wijk"),
 }
 
 /** Een plaats uit de meegeleverde lijst (assets/plaatsen.tsv, gemaakt door tools/generate_plaatsen.py). */
@@ -19,7 +21,12 @@ data class Place(
     val lon: Double,
     /** Andere namen, zoals 's-Gravenhage bij Den Haag. */
     val altNames: List<String> = emptyList(),
-)
+    /** Bij een wijk: de stad of het dorp waar hij bij hoort. */
+    val city: String? = null,
+) {
+    /** "Stad", "Dorp", of bij een wijk "Wijk in Utrecht". */
+    val kindLabel: String get() = if (kind == PlaceKind.DISTRICT && !city.isNullOrEmpty()) "Wijk in $city" else kind.label
+}
 
 /**
  * Zoekt plaatsen op naam. Hoofdletters, accenten, koppeltekens en apostroffen tellen
@@ -29,13 +36,16 @@ data class Place(
 class PlaceIndex(val places: List<Place>) {
 
     private val keys: List<String> = places.map { normalize(it.name) }
-    private val altKeys: List<List<String>> = places.map { p -> p.altNames.map(::normalize) }
+    // Een wijk is ook te vinden met de stad erachter: "centrum utrecht".
+    private val altKeys: List<List<String>> = places.map { p ->
+        (p.altNames + listOfNotNull(p.city?.takeIf { it.isNotEmpty() }?.let { "${p.name} $it" })).map(::normalize)
+    }
 
     /**
      * Beste treffers eerst: exacte naam, dan naam die met [query] begint, dan een woord
      * midden in de naam; per stap gaat de echte naam vóór een andere naam ("den bosch"
      * geeft eerst 's-Hertogenbosch, dan pas "Op den Bosch"). Daarbinnen steden vóór
-     * dorpen vóór gehuchten en plaatsen dichter bij ([nearLat], [nearLon]) eerst.
+     * dorpen vóór gehuchten vóór wijken en plaatsen dichter bij ([nearLat], [nearLon]) eerst.
      */
     fun search(query: String, nearLat: Double? = null, nearLon: Double? = null, limit: Int = 50): List<Place> {
         val q = normalize(query)
@@ -99,12 +109,14 @@ class PlaceIndex(val places: List<Place>) {
                     "t" -> PlaceKind.TOWN
                     "v" -> PlaceKind.VILLAGE
                     "h" -> PlaceKind.HAMLET
+                    "w" -> PlaceKind.DISTRICT
                     else -> return@mapNotNull null
                 }
                 val lat = f[3].toDoubleOrNull() ?: return@mapNotNull null
                 val lon = f[4].toDoubleOrNull() ?: return@mapNotNull null
                 val alts = f.getOrNull(5)?.split(';')?.filter { it.isNotBlank() }.orEmpty()
-                Place(f[0], kind, f[2], lat, lon, alts)
+                val city = f.getOrNull(6)?.takeIf { it.isNotBlank() }
+                Place(f[0], kind, f[2], lat, lon, alts, city)
             }.toList()
             return PlaceIndex(places)
         }

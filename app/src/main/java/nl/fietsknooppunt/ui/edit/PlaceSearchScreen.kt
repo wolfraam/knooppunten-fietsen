@@ -162,7 +162,7 @@ private fun Results(results: List<Place>, onPick: (Place) -> Unit) {
             ) {
                 Text(place.name, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "${place.kind.label} · ${place.province}",
+                    "${place.kindLabel} · ${place.province}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

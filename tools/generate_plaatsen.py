@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
 """Genereert app/src/main/assets/plaatsen.tsv: alle Nederlandse plaatsnamen
-(steden, dorpen en gehuchten) voor het zoekveld in het bewerkscherm.
+(steden, dorpen en gehuchten) en wijken voor het zoekveld in het bewerkscherm.
 
 Gebruik:
     python3 tools/generate_plaatsen.py
 
 Uitvoerformaat (één plaats per regel, tab-gescheiden, UTF-8):
-    <naam>\t<soort>\t<provincie>\t<lat>\t<lon>\t<andere namen, ;-gescheiden>
+    <naam>\t<soort>\t<provincie>\t<lat>\t<lon>\t<andere namen, ;-gescheiden>[\t<stad>]
 
-Soort: c (city), t (town), v (village), h (hamlet). Andere namen komen uit
-official_name, alt_name, old_name, short_name en name:nl (bijv. 's-Gravenhage bij Den Haag).
+Soort: c (city), t (town), v (village), h (hamlet), w (wijk: suburb of quarter). Andere
+namen komen uit official_name, alt_name, old_name, short_name en name:nl (bijv.
+'s-Gravenhage bij Den Haag). Alleen wijken hebben een zevende kolom: de stad of het dorp
+waar ze bij horen ("Lunetten" -> "Utrecht"). Dat is de dichtstbijzijnde stad of plaats
+(city/town, een city telt zwaarder) in dezelfde gemeente, anders het dichtstbijzijnde dorp daarin, anders de
+gemeentenaam; zo hoort Osdorp bij Amsterdam en niet bij het nabije Badhoevedorp.
 
 Aanpak zonder Overpass-'area'-queries (de gebiedendatabase is op drukke of
 afwijkende mirrors vaak onbruikbaar): één query haalt alle plaatsen in een vak
 rond Nederland, een tweede de grenzen van de 12 provincies. Per plaats wordt
 lokaal bepaald in welke provincie hij ligt; plaatsen buiten alle provincies
-(België, Duitsland) vallen af. Geslaagde antwoorden worden bewaard in
+(België, Duitsland) vallen af. Voor de wijken komen er nog een query voor de
+wijken zelf en een voor de gemeentegrenzen bij. Geslaagde antwoorden worden bewaard in
 build/plaatsen-cache (of PLAATSEN_CACHE); leeg die map voor verse data.
 
 Data: © OpenStreetMap-bijdragers, beschikbaar onder de ODbL.
@@ -59,13 +64,26 @@ PROVINCES_QUERY = """
 rel["boundary"="administrative"]["admin_level"="4"]["ISO3166-2"~"^NL-(DR|FL|FR|GE|GR|LI|NB|NH|OV|UT|ZE|ZH)$"];
 out geom;
 """
-SOORT = {"city": "c", "town": "t", "village": "v", "hamlet": "h"}
+WIJKEN_QUERY = """
+[out:json][timeout:300];
+nwr["place"~"^(suburb|quarter)$"]["name"](%s);
+out tags center;
+""" % NL_BOUNDS
+GEMEENTEN_QUERY = """
+[out:json][timeout:600];
+rel["boundary"="administrative"]["admin_level"="8"]["ref:gemeentecode"](%s);
+out geom;
+""" % NL_BOUNDS
+SOORT = {"city": "c", "town": "t", "village": "v", "hamlet": "h", "suburb": "w", "quarter": "w"}
 ALT_KEYS = ("official_name", "alt_name", "old_name", "short_name", "name:nl")
 DEDUPE_M = 2000   # dezelfde naam als node én als vlak: één plaats
 # Plaatsen die buiten de provinciegrenzen vallen maar toch vindbaar moeten zijn:
 # naam -> (provincie, extra andere namen, (lat, lon) in de buurt). In OSM is er één knoop
 # "Baarle" voor het hele dorp; die ligt in een Belgische enclave.
 EXCEPTIONS = {"Baarle": ("Noord-Brabant", ["Baarle-Nassau"], (51.44, 4.93))}
+# Bij het kiezen van de stad van een wijk telt de afstand tot een city voor een derde: Leidsche Rijn
+# hoort bij Utrecht, niet bij De Meern (een town in de gemeente Utrecht) dat er dichter bij ligt.
+CITY_WEIGHT = 3.0
 SIMPLIFY_M = 50   # vereenvoudiging van de provinciegrenzen; scheelt veel rekentijd
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE_DIR = os.environ.get("PLAATSEN_CACHE") or os.path.join(ROOT, "build", "plaatsen-cache")
@@ -155,7 +173,8 @@ def simplify(points, tol_m):
     return [p for p, k in zip(points, keep) if k]
 
 
-class Province:
+class Area:
+    """Een provincie of gemeente: naam en grensringen."""
     def __init__(self, name, rings):
         self.name = name
         self.rings = rings
@@ -178,17 +197,21 @@ class Province:
         return inside
 
 
+def area_rings(el):
+    ways = [[(p["lat"], p["lon"]) for p in m["geometry"]]
+            for m in el.get("members", [])
+            if m["type"] == "way" and m.get("role") in ("outer", "inner", "") and m.get("geometry")]
+    return [simplify(r, SIMPLIFY_M) for r in assemble_rings(ways)]
+
+
 def load_provinces(data):
     provinces = []
     for el in data["elements"]:
         code = el.get("tags", {}).get("ISO3166-2")
         if el["type"] != "relation" or code not in PROVINCIES:
             continue
-        ways = [[(p["lat"], p["lon"]) for p in m["geometry"]]
-                for m in el.get("members", [])
-                if m["type"] == "way" and m.get("role") in ("outer", "inner", "") and m.get("geometry")]
-        rings = [simplify(r, SIMPLIFY_M) for r in assemble_rings(ways)]
-        provinces.append(Province(PROVINCIES[code], rings))
+        rings = area_rings(el)
+        provinces.append(Area(PROVINCIES[code], rings))
         print("  %s: %d ringen, %d punten" % (PROVINCIES[code], len(rings), sum(map(len, rings))),
               file=sys.stderr)
     missing = set(PROVINCIES.values()) - {p.name for p in provinces}
@@ -197,13 +220,20 @@ def load_provinces(data):
     return provinces
 
 
+def load_gemeenten(data):
+    gemeenten = [Area(clean(el["tags"]["name"]), area_rings(el))
+                 for el in data["elements"] if el["type"] == "relation" and el.get("tags", {}).get("name")]
+    print("  %d gemeenten" % len(gemeenten), file=sys.stderr)
+    if len(gemeenten) < 300:
+        raise SystemExit("Verdacht weinig gemeenten (%d); niets geschreven." % len(gemeenten))
+    return gemeenten
+
+
 # --- Plaatsen ---------------------------------------------------------------
 
-def main():
-    provinces = load_provinces(fetch("provincies", PROVINCES_QUERY))
-    data = fetch("plaatsen", PLACES_QUERY)
-
-    places = []  # (naam, soort, provincie, lat, lon, alts, is_node)
+def read_places(data, provinces):
+    """(naam, soort, provincie, lat, lon, alts, is_node) voor elk element binnen NL."""
+    places = []
     outside = 0
     for el in data["elements"]:
         tags = el.get("tags", {})
@@ -229,17 +259,54 @@ def main():
                 if alt and alt != name and alt not in alts:
                     alts.append(alt)
         places.append((name, SOORT[tags["place"]], provincie, lat, lon, alts, el["type"] == "node"))
-    print("%d plaatsen in NL, %d erbuiten" % (len(places), outside), file=sys.stderr)
+    return places, outside
 
-    # Nodes eerst, zodat bij dubbelen de node (het centrum van de kern) blijft.
-    places.sort(key=lambda p: (not p[6], p[0]))
-    kept = {}
+
+def parents(wijken, places, gemeenten):
+    """Per wijk de stad of het dorp waar hij bij hoort (zie de uitleg bovenaan)."""
+    def gemeente(lat, lon):
+        return next((g.name for g in gemeenten if g.contains(lat, lon)), None)
+
+    by_gemeente = {}
     for p in places:
+        if p[1] in "ctv":
+            by_gemeente.setdefault(gemeente(p[3], p[4]), []).append(p)
+    result = []
+    for w in wijken:
+        g = gemeente(w[3], w[4])
+        candidates = by_gemeente.get(g, []) if g else []
+        best = None
+        for soorten in ("ct", "v"):
+            near = [p for p in candidates if p[1] in soorten]
+            if near:
+                best = min(near, key=lambda p: dist_m((w[3], w[4]), (p[3], p[4])) / (CITY_WEIGHT if p[1] == "c" else 1))[0]
+                break
+        result.append(best or g or "")
+    return result
+
+
+def main():
+    provinces = load_provinces(fetch("provincies", PROVINCES_QUERY))
+    gemeenten = load_gemeenten(fetch("gemeenten", GEMEENTEN_QUERY))
+    places, outside = read_places(fetch("plaatsen", PLACES_QUERY), provinces)
+    print("%d plaatsen in NL, %d erbuiten" % (len(places), outside), file=sys.stderr)
+    wijken, outside = read_places(fetch("wijken", WIJKEN_QUERY), provinces)
+    print("%d wijken in NL, %d erbuiten" % (len(wijken), outside), file=sys.stderr)
+
+    # Plaatsen vóór wijken (een dorp dat in OSM ook als wijk van een stad staat, blijft een dorp),
+    # en nodes eerst, zodat bij dubbelen de node (het centrum van de kern) blijft.
+    everything = sorted(places + wijken, key=lambda p: (p[1] == "w", not p[6], p[0]))
+    kept = {}
+    for p in everything:
         same = kept.setdefault(p[0].lower(), [])
         if any(dist_m((p[3], p[4]), (q[3], q[4])) < DEDUPE_M for q in same):
             continue
         same.append(p)
     result = sorted((p for ps in kept.values() for p in ps), key=lambda p: (p[0].lower(), p[2]))
+    kept_wijken = [p for p in result if p[1] == "w"]
+    parent = dict(zip(map(id, kept_wijken), parents(kept_wijken, [p for p in result if p[1] != "w"], gemeenten)))
+    # Een wijk met dezelfde naam als zijn eigen stad (wijk "Zwolle" in Zwolle) voegt niets toe.
+    result = [p for p in result if p[1] != "w" or parent[id(p)] != p[0]]
 
     per_prov = {}
     for p in result:
@@ -251,10 +318,14 @@ def main():
 
     tmp = OUT + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        for name, soort, provincie, lat, lon, alts, _ in result:
-            fh.write("%s\t%s\t%s\t%.5f\t%.5f\t%s\n" % (name, soort, provincie, lat, lon, ";".join(alts)))
+        for p in result:
+            name, soort, provincie, lat, lon, alts, _ = p
+            line = "%s\t%s\t%s\t%.5f\t%.5f\t%s" % (name, soort, provincie, lat, lon, ";".join(alts))
+            if soort == "w":
+                line += "\t" + parent[id(p)]
+            fh.write(line + "\n")
     os.replace(tmp, OUT)
-    counts = {s: sum(1 for p in result if p[1] == s) for s in "ctvh"}
+    counts = {s: sum(1 for p in result if p[1] == s) for s in "ctvhw"}
     print("%d plaatsen geschreven naar %s (%s)" % (len(result), OUT, counts), file=sys.stderr)
 
 

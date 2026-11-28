@@ -19,6 +19,10 @@ class PlaceIndexTest {
             "Alphen aan den Rijn\tc\tZuid-Holland\t52.12960\t4.65650\t",
             "Mûnein\tv\tFriesland\t53.21010\t5.94170\tMuntendam",
             "Op den Bosch\th\tLimburg\t51.20000\t5.90000\t",
+            "Lunetten\tw\tUtrecht\t52.06239\t5.13550\t\tUtrecht",
+            "Centrum\tw\tUtrecht\t52.09100\t5.11800\t\tUtrecht",
+            "Centrum\tw\tNoord-Holland\t52.36824\t4.90066\t\tAmsterdam",
+            "Centrumweg\th\tDrenthe\t52.80000\t6.50000\t",
             "kapotte regel",
             "Onbekend\tx\tUtrecht\t52.0\t5.0\t",
         )
@@ -29,7 +33,26 @@ class PlaceIndexTest {
 
     @Test
     fun `kapotte regels worden overgeslagen`() {
-        assertEquals(9, index.places.size)
+        assertEquals(13, index.places.size)
+    }
+
+    @Test
+    fun `wijk met de stad erbij`() {
+        val lunetten = index.search("lunetten").single()
+        assertEquals(PlaceKind.DISTRICT, lunetten.kind)
+        assertEquals("Utrecht", lunetten.city)
+        assertEquals("Wijk in Utrecht", lunetten.kindLabel)
+        assertEquals("Dorp", index.search("amerongen").single().kindLabel)
+    }
+
+    @Test
+    fun `wijk zoeken met de stad erachter`() {
+        assertEquals(listOf("Centrum (Utrecht)"), names("centrum utrecht"))
+        // Zonder stad: dichtstbij eerst, wijken na een buurtschap met dezelfde beginletters.
+        assertEquals(
+            listOf("Centrum (Noord-Holland)", "Centrum (Utrecht)", "Centrumweg (Drenthe)"),
+            names("centrum", 52.37, 4.90),
+        )
     }
 
     @Test

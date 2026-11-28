@@ -77,6 +77,8 @@ class VoiceGuide(
      */
     private var warnedDownTo = 0.0
     private var offRoute = false
+    /** Naast de route nadat je er al op was (dan is het straks "terug op de route"). */
+    private var leftRoute = false
     /** Naast de route: wanneer ([clock]) en waar het laatst gezegd is waar de route ligt. */
     private var routeToldAt = 0L
     private var routeToldFrom: Fix? = null
@@ -114,6 +116,7 @@ class VoiceGuide(
             remainingStep = step(info.remainingDistance)
             return if (rejoin != null) {
                 offRoute = true
+                leftRoute = s.started
                 target = info.next
                 Announcement.OFF_ROUTE to whereIsTheRoute(s, rejoin)
             } else {
@@ -124,6 +127,7 @@ class VoiceGuide(
         if (rejoin != null) {
             if (offRoute) return repeatWhere(s, rejoin, settings)
             offRoute = true
+            leftRoute = s.started
             wrongWay = false
             val where = whereIsTheRoute(s, rejoin)
             return Announcement.OFF_ROUTE to if (s.started) "Je bent van de route af. $where" else where
@@ -133,7 +137,12 @@ class VoiceGuide(
             remainingStep = step(info.remainingDistance)
             // Staat "van de route af" uit, dan in elk geval het doel noemen als dat aan staat.
             val kind = if (settings.allows(Announcement.OFF_ROUTE)) Announcement.OFF_ROUTE else Announcement.NEXT_NODE
-            val prefix = if (kind == Announcement.OFF_ROUTE) "Je bent op de route. Fiets naar" else "Fiets naar"
+            val (way, turnAround) = wayAlongRoute(s)
+            // Al gezegd dat je om moet keren: niet meteen nog eens "keer om" voor de verkeerde kant op.
+            if (turnAround) wrongWay = true
+            val prefix = if (kind == Announcement.OFF_ROUTE) {
+                (if (leftRoute) "Je bent terug op de route. " else "Je bent op de route. ") + way
+            } else way
             return kind to aimAt(track, info, prefix)
         }
 
@@ -210,6 +219,27 @@ class VoiceGuide(
         return "$what ligt $distance $direction."
     }
 
+    /**
+     * Net (terug) op de route: welke kant je op moet, zodat je dat ook zonder scherm weet. Vergelijkt
+     * je koers met de richting van de route ter plekke: "Sla hier linksaf, naar", "Fiets rechtdoor
+     * naar", "Keer om, naar" (dan is het tweede deel true). Stilstaand met windrichting ("Fiets in
+     * noordelijke richting naar"); zonder routerichting gewoon "Fiets naar".
+     */
+    private fun wayAlongRoute(s: NavigateUiState): Pair<String, Boolean> {
+        val route = s.routeHeading ?: return "Fiets naar" to false
+        val heading = s.gpsHeading ?: return "Fiets in ${compassAdjective(route)} richting naar" to false
+        // -180..180, positief is rechts.
+        val turn = ((route - heading) % 360f + 540f) % 360f - 180f
+        val side = if (turn > 0) "rechtsaf" else "linksaf"
+        val a = kotlin.math.abs(turn)
+        return when {
+            a <= STRAIGHT_DEG -> "Fiets rechtdoor naar" to false
+            a <= OBLIQUE_DEG -> "Ga hier schuin $side, naar" to false
+            a <= TURN_DEG -> "Sla hier $side, naar" to false
+            else -> "Keer om, naar" to true
+        }
+    }
+
     /** "<prefix> knooppunt 42, 1,2 kilometer." en onthoudt dat knooppunt als doel. */
     private fun aimAt(track: RouteTrack, info: NavInfo, prefix: String): String {
         val next = info.next ?: return "Je bent er bijna."
@@ -226,6 +256,7 @@ class VoiceGuide(
         target = null
         warnedDownTo = 0.0
         offRoute = false
+        leftRoute = false
         routeToldAt = 0L
         routeToldFrom = null
         wrongWay = false
@@ -245,7 +276,20 @@ class VoiceGuide(
         const val MIN_REMAINING_M = 200.0
         /** Minder dan zoveel meter verplaatst sinds de vorige keer: niet opnieuw zeggen waar de route ligt. */
         const val MIN_MOVED_M = 25.0
+        /** Terug op de route: tot zoveel graden verschil tussen koers en route is het rechtdoor, schuin, af; verder omkeren. */
+        const val STRAIGHT_DEG = 25f
+        const val OBLIQUE_DEG = 65f
+        const val TURN_DEG = 125f
     }
+}
+
+/** Bijvoeglijke windrichting voor een koers in graden vanaf noord: "noordoostelijke". */
+fun compassAdjective(bearing: Float): String {
+    val sector = Math.floorMod(Math.round(bearing / 45f), 8)
+    return listOf(
+        "noordelijke", "noordoostelijke", "oostelijke", "zuidoostelijke",
+        "zuidelijke", "zuidwestelijke", "westelijke", "noordwestelijke",
+    )[sector]
 }
 
 /** Richting ten opzichte van de rijrichting, [degrees] met de klok mee vanaf recht vooruit. */

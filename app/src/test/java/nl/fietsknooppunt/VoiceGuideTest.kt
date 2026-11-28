@@ -72,7 +72,52 @@ class VoiceGuideTest {
             g.update(off(300.0, 95.0)),
         )
         assertEquals(emptyList<String>(), g.update(off(300.0, 120.0)))
-        assertEquals(listOf("Je bent op de route. Fiets naar knooppunt 20, 650 meter."), g.update(on(350.0)))
+        assertEquals(listOf("Je bent terug op de route. Fiets naar knooppunt 20, 650 meter."), g.update(on(350.0)))
+    }
+
+    /** Terug op de route (die hier naar het oosten loopt) met koers [gps], na een stuk ernaast. */
+    private fun rejoinWith(gps: Float?): List<String> {
+        val g = VoiceGuide()
+        g.update(on(100.0))
+        g.update(off(300.0, 95.0))
+        return g.update(on(350.0).copy(routeHeading = 90f, gpsHeading = gps))
+    }
+
+    @Test
+    fun saysWhichWayTheRouteGoesWhenRejoining() {
+        // Van het zuiden naar het noorden aan komen fietsen: de route gaat naar rechts.
+        assertEquals(listOf("Je bent terug op de route. Sla hier rechtsaf, naar knooppunt 20, 650 meter."), rejoinWith(0f))
+        assertEquals(listOf("Je bent terug op de route. Sla hier linksaf, naar knooppunt 20, 650 meter."), rejoinWith(180f))
+        assertEquals(listOf("Je bent terug op de route. Ga hier schuin linksaf, naar knooppunt 20, 650 meter."), rejoinWith(135f))
+        assertEquals(listOf("Je bent terug op de route. Ga hier schuin rechtsaf, naar knooppunt 20, 650 meter."), rejoinWith(45f))
+        assertEquals(listOf("Je bent terug op de route. Fiets rechtdoor naar knooppunt 20, 650 meter."), rejoinWith(80f))
+        assertEquals(listOf("Je bent terug op de route. Keer om, naar knooppunt 20, 650 meter."), rejoinWith(270f))
+        // Stilstaand: windrichting.
+        assertEquals(listOf("Je bent terug op de route. Fiets in oostelijke richting naar knooppunt 20, 650 meter."), rejoinWith(null))
+    }
+
+    @Test
+    fun noSecondTurnAroundAfterRejoiningTheWrongWay() {
+        val g = VoiceGuide()
+        g.update(on(100.0))
+        g.update(off(300.0, 95.0))
+        assertEquals(
+            listOf("Je bent terug op de route. Keer om, naar knooppunt 20, 650 meter."),
+            g.update(on(350.0).copy(routeHeading = 90f, gpsHeading = 270f, wrongWay = true)),
+        )
+        assertEquals(emptyList<String>(), g.update(on(340.0).copy(routeHeading = 90f, gpsHeading = 270f, wrongWay = true)))
+    }
+
+    @Test
+    fun directionAlsoWhenOffRouteAnnouncementsAreOff() {
+        val g = VoiceGuide()
+        val s = VoiceSettings(enabled = Announcement.entries.toSet() - Announcement.OFF_ROUTE)
+        g.update(on(100.0), s)
+        g.update(off(300.0, 95.0), s)
+        assertEquals(
+            listOf("Sla hier rechtsaf, naar knooppunt 20, 650 meter."),
+            g.update(on(350.0).copy(routeHeading = 90f, gpsHeading = 0f), s),
+        )
     }
 
     @Test
@@ -274,7 +319,7 @@ class VoiceGuideTest {
                 "Keer om, je fietst de verkeerde kant op.",
                 "Nog 1 kilometer.",
                 "Je bent van de route af. De route ligt 100 meter ten noorden van je.",
-                "Je bent op de route. Fiets naar knooppunt 30, 900 meter.",
+                "Je bent terug op de route. Fiets naar knooppunt 30, 900 meter.",
                 "Over 300 meter knooppunt 30, het eindpunt.",
                 "Je bent er! Je hebt 2,1 kilometer gefietst.",
             ),
@@ -370,7 +415,7 @@ class VoiceGuideTest {
         assertEquals(listOf("De route ligt 300 meter achter je."), g.update(offAt(240.0, 300.0, heading = 200f), s))
         // Terug op de route: één keer gemeld, daarna niets meer over de route.
         now = 200_000L
-        assertEquals(listOf("Je bent op de route. Fiets naar knooppunt 20, 650 meter."), g.update(on(350.0), s))
+        assertEquals(listOf("Je bent terug op de route. Fiets naar knooppunt 20, 650 meter."), g.update(on(350.0), s))
         assertEquals(emptyList<String>(), g.update(on(360.0), s))
     }
 
