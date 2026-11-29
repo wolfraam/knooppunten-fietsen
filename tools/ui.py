@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kleine adb-helper om de app op tekst te bedienen (voor TESTSCRIPT.md).
+"""Kleine adb-helper om de app op tekst te bedienen (voor docs/TESTSCRIPT.md).
 
 Gebruik (kies het toestel met ANDROID_SERIAL of -s):
 

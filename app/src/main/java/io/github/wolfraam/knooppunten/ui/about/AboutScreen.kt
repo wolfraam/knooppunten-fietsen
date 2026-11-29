@@ -104,7 +104,7 @@ fun AboutScreen(onBack: () -> Unit, onLicenses: () -> Unit) {
     }
 }
 
-/** Zelfde tekst als PRIVACY.md in de projectmap (de privacyverklaring voor de Play Store). */
+/** Zelfde tekst als docs/PRIVACY.md (de privacyverklaring voor de Play Store). */
 private val PRIVACY = """
     Knooppunten Fietsen verzamelt geen gegevens over jou. Er is geen account, geen reclame en geen statistiek of foutrapportage naar de makers.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automatische doorloop van het grootste deel van TESTSCRIPT.md op één emulator.
+"""Automatische doorloop van het grootste deel van docs/TESTSCRIPT.md op één emulator.
 
 Gebruik: python3 tools/emulator_test.py API SERIAL   (bv. 34 emulator-5560)
 

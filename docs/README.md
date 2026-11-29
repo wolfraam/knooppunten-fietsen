@@ -181,7 +181,7 @@ Data © OpenStreetMap-bijdragers, beschikbaar onder de
 
 ## Licentie
 
-De code valt onder de [Apache License 2.0](LICENSE).
+De code valt onder de [Apache License 2.0](../LICENSE).
 
 Dat geldt niet voor de meegeleverde data:
 
