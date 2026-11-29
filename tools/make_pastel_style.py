@@ -10,7 +10,7 @@ daarna krijgen land, gebouwen, wegen, water en begroeiing de kleuren uit [PALET]
 - gebouwen duidelijk donkerder, straten wit met een donkere rand;
 - stoepen, pleinen en bospaden ("overige weg") en sloten/beken (laag waterdeellijn), die in de
   PDOK-stijl ontbreken.
-Labels blijven zoals ze zijn. Voorstellen en vergelijking: https://claude.ai/artifact/1oUXRRcBHB1fGKajkHtVj3
+Labels blijven zoals ze zijn.
 
 Gebruik:  python3 tools/make_pastel_style.py
 Schrijft: app/src/main/assets/pdok-pastel.json

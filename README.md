@@ -178,3 +178,16 @@ Data © OpenStreetMap-bijdragers, beschikbaar onder de
   rechtstreeks verbonden zijn, dan is de lijn recht.
 - De PDOK-kaart dekt alleen Nederland: buiten de grens is de achtergrond leeg
   (de knooppunten en de route worden wel getekend).
+
+## Licentie
+
+De code valt onder de [Apache License 2.0](LICENSE).
+
+Dat geldt niet voor de meegeleverde data:
+
+- `app/src/main/assets/knooppunten.csv` en `app/src/main/assets/plaatsen.tsv` zijn afgeleid
+  van OpenStreetMap: © OpenStreetMap-bijdragers, onder de
+  [ODbL](https://opendatacommons.org/licenses/odbl/1-0/).
+- `app/src/main/assets/pdok-pastel.json` is een bewerking van de PDOK-stijl "standaard" van de
+  BRT-Achtergrondkaart: © Kadaster, onder [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.nl).
+- `app/src/main/assets/licenties/maplibre-native-android.md`: zie de licenties in dat bestand.
