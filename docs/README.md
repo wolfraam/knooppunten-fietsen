@@ -105,7 +105,31 @@ keytool -genkeypair -keystore upload.jks -alias upload -keyalg RSA -keysize 4096
 ./gradlew bundleRelease          # app/build/outputs/bundle/release/app-release.aab voor de Play Store
 ```
 
-Verhoog bij elke nieuwe versie `versionCode` (en `versionName`) in `app/build.gradle.kts`.
+### Release via GitHub Actions
+
+De workflow `.github/workflows/release.yml` bouwt een ondertekende bundle zodra je een versietag
+pusht:
+
+```sh
+git tag v0.2 && git push origin v0.2
+```
+
+De `versionName` komt uit de tag (`0.2`), de `versionCode` wordt `major*10000 + minor*100 + patch`
+(`v0.2` → 200, `v1.0.3` → 10003), dus tags moeten steeds hoger worden. De `.aab` en `mapping.txt`
+staan daarna onder *Artifacts* bij de workflow-run (30 dagen); upload de bundle met de hand in de
+Play Console en voeg `mapping.txt` toe voor leesbare crashrapporten.
+
+Eenmalig de secrets instellen (Settings › Secrets and variables › Actions):
+
+| Secret | Inhoud |
+|---|---|
+| `KEYSTORE_BASE64` | uitvoer van `base64 -w0 upload.jks` |
+| `KNOOPPUNTEN_KEYSTORE_PASSWORD` | wachtwoord van de keystore |
+| `KNOOPPUNTEN_KEY_ALIAS` | alias, bijv. `upload` |
+| `KNOOPPUNTEN_KEY_PASSWORD` | wachtwoord van de sleutel |
+
+Lokaal bouwen zonder tag geeft `versionCode` 1 en `versionName` 0.1; geef ze anders mee met
+`./gradlew bundleRelease -PversionCode=200 -PversionName=0.2`.
 
 Wat de app zelf regelt:
 

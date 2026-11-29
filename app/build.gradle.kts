@@ -34,8 +34,9 @@ android {
         applicationId = "io.github.wolfraam.knooppunten"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1"
+        // De release-workflow geeft deze mee vanuit de git-tag (-PversionCode=… -PversionName=…).
+        versionCode = providers.gradleProperty("versionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("versionName").orNull ?: "0.1"
     }
 
     androidResources {

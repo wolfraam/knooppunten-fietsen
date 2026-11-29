@@ -1,0 +1,102 @@
+# Bouwt een ondertekende app-bundle (.aab) voor de Play Store bij een versietag, bijv. `v0.2` of `v1.0.3`.
+# De bundle staat daarna als artifact bij de workflow-run; uploaden naar de Play Console gaat met de hand.
+#
+# Alleen wie schrijfrechten op de repo heeft kan een tag pushen of de workflow handmatig starten.
+# Builds vanuit forks krijgen de secrets niet.
+name: Release-build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Versie bepalen uit de tag
+        id: version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            echo "::error::Start deze workflow op een versietag (bijv. v0.2), niet op een branch."
+            exit 1
+          fi
+          name="${GITHUB_REF_NAME#v}"
+          if [[ ! "$name" =~ ^([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]]; then
+            echo "::error::Tag '$GITHUB_REF_NAME' heeft niet de vorm vX.Y of vX.Y.Z."
+            exit 1
+          fi
+          major=${BASH_REMATCH[1]}; minor=${BASH_REMATCH[2]}; patch=${BASH_REMATCH[4]:-0}
+          if (( minor > 99 || patch > 99 )); then
+            echo "::error::Minor- en patchnummer moeten onder de 100 blijven."
+            exit 1
+          fi
+          # v1.2.3 -> 10203; loopt op zolang de tags oplopen.
+          code=$(( major * 10000 + minor * 100 + patch ))
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Versie $name (versionCode $code)"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Uploadsleutel klaarzetten
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KNOOPPUNTEN_KEYSTORE_PASSWORD: ${{ secrets.KNOOPPUNTEN_KEYSTORE_PASSWORD }}
+          KNOOPPUNTEN_KEY_ALIAS: ${{ secrets.KNOOPPUNTEN_KEY_ALIAS }}
+          KNOOPPUNTEN_KEY_PASSWORD: ${{ secrets.KNOOPPUNTEN_KEY_PASSWORD }}
+        run: |
+          for var in KEYSTORE_BASE64 KNOOPPUNTEN_KEYSTORE_PASSWORD KNOOPPUNTEN_KEY_ALIAS KNOOPPUNTEN_KEY_PASSWORD; do
+            if [[ -z "${!var}" ]]; then
+              echo "::error::Secret $var ontbreekt (Settings › Secrets and variables › Actions)."
+              exit 1
+            fi
+          done
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+          echo "KNOOPPUNTEN_KEYSTORE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+
+      - name: App-bundle bouwen
+        env:
+          KNOOPPUNTEN_KEYSTORE_PASSWORD: ${{ secrets.KNOOPPUNTEN_KEYSTORE_PASSWORD }}
+          KNOOPPUNTEN_KEY_ALIAS: ${{ secrets.KNOOPPUNTEN_KEY_ALIAS }}
+          KNOOPPUNTEN_KEY_PASSWORD: ${{ secrets.KNOOPPUNTEN_KEY_PASSWORD }}
+        run: >
+          ./gradlew :app:bundleRelease
+          -PversionCode=${{ steps.version.outputs.code }}
+          -PversionName=${{ steps.version.outputs.name }}
+
+      - name: Controleren of de bundle ondertekend is
+        run: |
+          aab=app/build/outputs/bundle/release/app-release.aab
+          if ! jarsigner -verify "$aab" | grep -q '^jar verified'; then
+            echo "::error::$aab is niet ondertekend."
+            exit 1
+          fi
+
+      - name: Uploadsleutel opruimen
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: knooppunten-${{ steps.version.outputs.name }}
+          path: |
+            app/build/outputs/bundle/release/app-release.aab
+            app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          retention-days: 30
