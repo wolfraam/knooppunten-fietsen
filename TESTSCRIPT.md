@@ -1,4 +1,4 @@
-# Testscript Fietsknooppunt
+# Testscript Knooppunten Fietsen
 
 Volledige handmatige test van de app, uit te voeren op elk ondersteund API-level
 (minSdk 26 t/m targetSdk 37). Elke test heeft een nummer; noteer per API-level
@@ -76,7 +76,7 @@ adb logcat -c
 ```
 
 Na elke testgroep: `adb logcat -d -b crash` moet leeg zijn, en
-`adb logcat -d | grep -E "FATAL|ANR in nl.fietsknooppunt"` niets geven.
+`adb logcat -d | grep -E "FATAL|ANR in io.github.wolfraam.knooppunten"` niets geven.
 
 ### 0.3 Verschillen per API-level om op te letten
 
@@ -97,7 +97,7 @@ Na elke testgroep: `adb logcat -d -b crash` moet leeg zijn, en
 
 | # | Stap | Verwacht |
 |---|------|----------|
-| T01 | Start de app (`adb shell am start -n nl.fietsknooppunt/.MainActivity`). | Scherm **Mijn routes** met de uitleg in drie stappen: "Kies je start en je bestemming", "Start de navigatie", "Volg de bordjes", en knop **Maak je eerste route**. Geen crash, geen lege kaart. |
+| T01 | Start de app (`adb shell am start -n io.github.wolfraam.knooppunten/.MainActivity`). | Scherm **Mijn routes** met de uitleg in drie stappen: "Kies je start en je bestemming", "Start de navigatie", "Volg de bordjes", en knop **Maak je eerste route**. Geen crash, geen lege kaart. |
 | T02 | Bekijk boven- en onderrand. | Titel staat onder de statusbalk, knop niet onder de navigatiebalk (vooral API 35+). |
 | T03 | Draai het scherm (`adb shell settings put system user_rotation 1` met auto-rotate uit). Terug naar staand. | Layout past zich aan, geen crash, inhoud blijft. |
 
@@ -181,7 +181,7 @@ emulator op het begin van de route.
 | T71 | Instellingen-knop tijdens navigeren, terug. | Navigatie loopt door. |
 | T72 | **Route aanpassen** tijdens navigeren. | Bewerkscherm in navigeerstand: gefietste punten grijs en vast, "Je bent hier" met Hier invoegen, "Navigatie loopt door". Voeg een knooppunt toe, **Klaar** → navigatie neemt de route over met behoud van rit. |
 | T73 | Rij de route uit. | **Je bent er!** / "Route voltooid" met gefietste afstand. |
-| T74 | **Stoppen** (op het scherm en via de melding). | Navigatie stopt, melding verdwijnt, service weg (`adb shell dumpsys activity services nl.fietsknooppunt` toont geen NavigationService). |
+| T74 | **Stoppen** (op het scherm en via de melding). | Navigatie stopt, melding verdwijnt, service weg (`adb shell dumpsys activity services io.github.wolfraam.knooppunten` toont geen NavigationService). |
 | T75 | Navigeren met locatie uit (`adb shell cmd location set-location-enabled false`, API 30+; ouder: `settings put secure location_mode 0`). | "Zet locatie aan om te navigeren." Locatie weer aan → navigatie pakt het op. |
 | T76 | Route met < 2 knooppunten → Navigeren. | "Voeg minstens twee knooppunten toe om te kunnen navigeren." (knop uit). |
 | T77 | Instellingen: Alleen spraak, navigeren. | Scherm mag uit (geen keep-screen-on); melding en navigatie lopen door. |
@@ -192,11 +192,11 @@ emulator op het begin van de route.
 |---|------|----------|
 | T80 | Vliegtuigstand/geen netwerk (`adb shell svc wifi disable; adb shell svc data disable`). Open route met offline kaart. | Kaart langs de route zichtbaar; knooppunten en plaatsen zoeken werken (meegeleverd). |
 | T81 | Zonder netwerk: route zonder offline kaart, in een gebied dat nog niet in de cache zit (anders is de download meteen klaar). Werkt `svc wifi disable` niet (zo op API 26), doe eerst `adb root` (en daarna `adb unroot`). | Geen crash; achtergrond leeg of uit cache, knooppunten en lijn zichtbaar. Downloaden toont "Wacht op internet…" (chip: "Wacht op internet"). Netwerk weer aan: download loopt af. |
-| T82 | Proces doden in het bewerkscherm (`adb shell am kill nl.fietsknooppunt` na home), terug naar de app. | App herstelt; route is bewaard. |
+| T82 | Proces doden in het bewerkscherm (`adb shell am kill io.github.wolfraam.knooppunten` na home), terug naar de app. | App herstelt; route is bewaard. |
 | T83 | Donkere modus (API 29+: `adb shell cmd uimode night yes`). | App leesbaar (eigen thema), geen onleesbare tekst. Daarna `night no`. |
 | T84 | Grote letters (`adb shell settings put system font_scale 1.3`). | Teksten passen, knoppen bereikbaar. Daarna terug naar 1.0. |
 | T85 | Terug-knop/gebaar op elk scherm. | Logische terugweg; vanaf Mijn routes sluit de app. |
-| T86 | Back-up: `adb shell bmgr backupnow nl.fietsknooppunt` (alleen als transport aanwezig). | Geen fout; alleen database en instellingen. |
+| T86 | Back-up: `adb shell bmgr backupnow io.github.wolfraam.knooppunten` (alleen als transport aanwezig). | Geen fout; alleen database en instellingen. |
 | T87 | logcat na alle tests. | Geen FATAL EXCEPTION, geen ANR, geen `StrictMode`-crashes. |
 
 ---

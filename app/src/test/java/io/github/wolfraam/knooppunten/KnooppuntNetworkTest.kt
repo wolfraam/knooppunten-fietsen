@@ -1,7 +1,7 @@
-package nl.fietsknooppunt
+package io.github.wolfraam.knooppunten
 
-import nl.fietsknooppunt.data.Converters
-import nl.fietsknooppunt.data.KnooppuntNetwork
+import io.github.wolfraam.knooppunten.data.Converters
+import io.github.wolfraam.knooppunten.data.KnooppuntNetwork
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

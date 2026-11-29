@@ -1,9 +1,9 @@
-package nl.fietsknooppunt
+package io.github.wolfraam.knooppunten
 
-import nl.fietsknooppunt.data.KnooppuntNetwork
-import nl.fietsknooppunt.navigation.RouteTrack
-import nl.fietsknooppunt.navigation.buildGpx
-import nl.fietsknooppunt.navigation.gpxFileName
+import io.github.wolfraam.knooppunten.data.KnooppuntNetwork
+import io.github.wolfraam.knooppunten.navigation.RouteTrack
+import io.github.wolfraam.knooppunten.navigation.buildGpx
+import io.github.wolfraam.knooppunten.navigation.gpxFileName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

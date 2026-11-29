@@ -1,14 +1,14 @@
-package nl.fietsknooppunt
+package io.github.wolfraam.knooppunten
 
-import nl.fietsknooppunt.data.KnooppuntNetwork
-import nl.fietsknooppunt.data.Route
-import nl.fietsknooppunt.data.RoutePoint
-import nl.fietsknooppunt.data.autoMask
-import nl.fietsknooppunt.data.points
-import nl.fietsknooppunt.ui.edit.AddResult
-import nl.fietsknooppunt.ui.edit.EditState
-import nl.fietsknooppunt.ui.edit.RouteEditor
-import nl.fietsknooppunt.ui.edit.Router
+import io.github.wolfraam.knooppunten.data.KnooppuntNetwork
+import io.github.wolfraam.knooppunten.data.Route
+import io.github.wolfraam.knooppunten.data.RoutePoint
+import io.github.wolfraam.knooppunten.data.autoMask
+import io.github.wolfraam.knooppunten.data.points
+import io.github.wolfraam.knooppunten.ui.edit.AddResult
+import io.github.wolfraam.knooppunten.ui.edit.EditState
+import io.github.wolfraam.knooppunten.ui.edit.RouteEditor
+import io.github.wolfraam.knooppunten.ui.edit.Router
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

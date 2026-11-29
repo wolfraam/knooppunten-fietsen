@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Fietsknooppunt"
+rootProject.name = "KnooppuntenFietsen"
 include(":app")

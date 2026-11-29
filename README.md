@@ -1,4 +1,4 @@
-# Fietsknooppunt
+# Knooppunten Fietsen
 
 Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
 
@@ -97,8 +97,8 @@ keyAlias=upload
 keyPassword=...
 ```
 
-(of via de omgevingsvariabelen `FIETSKNOOPPUNT_KEYSTORE`, `FIETSKNOOPPUNT_KEYSTORE_PASSWORD`,
-`FIETSKNOOPPUNT_KEY_ALIAS` en `FIETSKNOOPPUNT_KEY_PASSWORD`). Een nieuwe sleutel maken:
+(of via de omgevingsvariabelen `KNOOPPUNTEN_KEYSTORE`, `KNOOPPUNTEN_KEYSTORE_PASSWORD`,
+`KNOOPPUNTEN_KEY_ALIAS` en `KNOOPPUNTEN_KEY_PASSWORD`). Een nieuwe sleutel maken:
 
 ```sh
 keytool -genkeypair -keystore upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000

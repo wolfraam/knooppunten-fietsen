@@ -90,7 +90,7 @@ def post(query, attempts):
     wait = 30
     for attempt in range(attempts):
         url = OVERPASS_URLS[attempt % len(OVERPASS_URLS)]
-        req = urllib.request.Request(url, data=body, headers={"User-Agent": "fietsknooppunt-datagen/1.0"})
+        req = urllib.request.Request(url, data=body, headers={"User-Agent": "knooppunten-fietsen-datagen/1.0"})
         try:
             with urllib.request.urlopen(req, timeout=900) as resp:
                 data = json.load(resp)

@@ -163,7 +163,7 @@ sh("shell", "svc", "power", "stayon", "true")
 sh("shell", "input", "keyevent", "KEYCODE_WAKEUP"); sh("shell", "wm", "dismiss-keyguard")
 geo(5.1763, 52.2236)
 sh("logcat", "-c"); sh("logcat", "-b", "crash", "-c")
-sh("shell", "am", "start", "-n", "nl.fietsknooppunt/.MainActivity")
+sh("shell", "am", "start", "-n", "io.github.wolfraam.knooppunten/.MainActivity")
 
 # ---- 1. eerste start
 check("T01", wait("Maak je eerste route", 30), "uitleg + Maak je eerste route")
@@ -291,7 +291,7 @@ for _ in range(8):
     time.sleep(2)
 m63 = re.findall(r"android\.(?:title|text)=String \(([^)]*)\)", notif)
 check("T63", "Naar 31" in notif, "melding: " + " | ".join(t for t in m63 if t)[:200])
-svc = sh("shell", "dumpsys", "activity", "services", "nl.fietsknooppunt")
+svc = sh("shell", "dumpsys", "activity", "services", "io.github.wolfraam.knooppunten")
 check("T63b", "NavigationService" in svc and "isForeground=true" in svc, "voorgrondservice")
 
 sim = subprocess.Popen(["python3", f"{PROJ}/tools/simulate_route.py", "55", "31", "--snelheid", "60", "--wacht", "2"],
@@ -304,7 +304,7 @@ sh("shell", "input", "keyevent", "KEYCODE_HOME"); time.sleep(15)
 notif = sh("shell", "dumpsys", "notification", "--noredact")
 m = re.search(r"Naar 31 · [0-9.,]+ k?m", notif)
 check("T65a", m, f"melding loopt door op achtergrond: {m.group(0) if m else '-'}")
-sh("shell", "am", "start", "-n", "nl.fietsknooppunt/.MainActivity"); time.sleep(3)
+sh("shell", "am", "start", "-n", "io.github.wolfraam.knooppunten/.MainActivity"); time.sleep(3)
 sh("shell", "input", "keyevent", "26"); time.sleep(10); sh("shell", "input", "keyevent", "KEYCODE_WAKEUP")
 sh("shell", "wm", "dismiss-keyguard"); time.sleep(3)
 check("T66", wait("naar knooppunt", 5, partial=True), "na scherm uit weer navigatie")
@@ -338,7 +338,7 @@ check("T72", wait("Navigatie loopt door", 5, partial=True), "bewerken in navigee
 tap("Klaar"); time.sleep(3)
 check("T72b", wait("Stoppen", 5), "terug in navigatie")
 tap("Stoppen"); time.sleep(3)
-svc = sh("shell", "dumpsys", "activity", "services", "nl.fietsknooppunt")
+svc = sh("shell", "dumpsys", "activity", "services", "io.github.wolfraam.knooppunten")
 check("T74", "NavigationService" not in svc, "service gestopt")
 
 # ---- 7. robuustheid
@@ -347,15 +347,15 @@ if API >= 29:
 sh("shell", "settings", "put", "system", "font_scale", "1.3"); time.sleep(3); shot("t84-groot")
 sh("shell", "settings", "put", "system", "font_scale", "1.0"); time.sleep(2)
 sh("shell", "input", "keyevent", "KEYCODE_HOME"); time.sleep(1)
-sh("shell", "am", "kill", "nl.fietsknooppunt"); time.sleep(1)
-sh("shell", "am", "start", "-n", "nl.fietsknooppunt/.MainActivity")
+sh("shell", "am", "kill", "io.github.wolfraam.knooppunten"); time.sleep(1)
+sh("shell", "am", "start", "-n", "io.github.wolfraam.knooppunten/.MainActivity")
 check("T82", wait("Testroute", 15), "na procesdood route bewaard")
 
 crash = sh("logcat", "-d", "-b", "crash")
-anr = [l for l in sh("logcat", "-d").splitlines() if "ANR in nl.fietsknooppunt" in l or "FATAL EXCEPTION" in l]
+anr = [l for l in sh("logcat", "-d").splitlines() if "ANR in io.github.wolfraam.knooppunten" in l or "FATAL EXCEPTION" in l]
 open(f"{OUT}/crash.txt", "w").write(crash + "\n".join(anr))
-app_crash = "Process: nl.fietsknooppunt" in crash
-anr = [l for l in anr if "nl.fietsknooppunt" in l or "FATAL" in l and "nl.fietsknooppunt" in crash]
+app_crash = "Process: io.github.wolfraam.knooppunten" in crash
+anr = [l for l in anr if "io.github.wolfraam.knooppunten" in l or "FATAL" in l and "io.github.wolfraam.knooppunten" in crash]
 check("T87", not app_crash and not anr, (crash.strip()[:300] if app_crash else "") + " ".join(anr)[:200])
 
 good = sum(1 for _, ok, _ in results if ok is not False)

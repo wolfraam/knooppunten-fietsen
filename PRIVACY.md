@@ -1,8 +1,8 @@
-# Privacyverklaring Fietsknooppunt
+# Privacyverklaring Knooppunten Fietsen
 
 *Laatst bijgewerkt: 27 november 2026*
 
-Fietsknooppunt verzamelt geen gegevens over jou. Er is geen account, geen reclame en geen
+Knooppunten Fietsen verzamelt geen gegevens over jou. Er is geen account, geen reclame en geen
 statistiek of foutrapportage naar de makers.
 
 - **Routes en instellingen** staan alleen op je telefoon, en in de back-up van je telefoon als je
@@ -20,4 +20,4 @@ statistiek of foutrapportage naar de makers.
 
 De app bevat geen code van derden die gegevens verzamelt (geen advertentie- of analysediensten).
 
-Vragen? Open een issue op <https://github.com/wolfraam/fietsknooppunt/issues>.
+Vragen? Open een issue op <https://github.com/wolfraam/knooppunten-fietsen/issues>.

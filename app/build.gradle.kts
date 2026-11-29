@@ -15,23 +15,23 @@ val releaseKeystore: Map<String, String>? = run {
     val file = rootProject.file("keystore.properties")
     val props = Properties().apply { if (file.exists()) file.inputStream().use { load(it) } }
     fun value(key: String, env: String) = props.getProperty(key) ?: System.getenv(env)
-    val storeFile = value("storeFile", "FIETSKNOOPPUNT_KEYSTORE") ?: return@run null
+    val storeFile = value("storeFile", "KNOOPPUNTEN_KEYSTORE") ?: return@run null
     mapOf(
         "storeFile" to storeFile,
-        "storePassword" to (value("storePassword", "FIETSKNOOPPUNT_KEYSTORE_PASSWORD") ?: ""),
-        "keyAlias" to (value("keyAlias", "FIETSKNOOPPUNT_KEY_ALIAS") ?: ""),
-        "keyPassword" to (value("keyPassword", "FIETSKNOOPPUNT_KEY_PASSWORD") ?: ""),
+        "storePassword" to (value("storePassword", "KNOOPPUNTEN_KEYSTORE_PASSWORD") ?: ""),
+        "keyAlias" to (value("keyAlias", "KNOOPPUNTEN_KEY_ALIAS") ?: ""),
+        "keyPassword" to (value("keyPassword", "KNOOPPUNTEN_KEY_PASSWORD") ?: ""),
     )
 }
 
 android {
-    namespace = "nl.fietsknooppunt"
+    namespace = "io.github.wolfraam.knooppunten"
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
-        applicationId = "nl.fietsknooppunt"
+        applicationId = "io.github.wolfraam.knooppunten"
         minSdk = 26
         targetSdk = 37
         versionCode = 1

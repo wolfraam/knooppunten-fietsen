@@ -217,7 +217,7 @@ def hold(adb, lat, lon, seconds, interval):
 def write_gpx(path, points, interval):
     start = time.time()
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',
-             '<gpx version="1.1" creator="fietsknooppunt" xmlns="http://www.topografix.com/GPX/1/1">',
+             '<gpx version="1.1" creator="Knooppunten Fietsen" xmlns="http://www.topografix.com/GPX/1/1">',
              "<trk><trkseg>"]
     for i, (lat, lon) in enumerate(points):
         t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(start + i * interval))

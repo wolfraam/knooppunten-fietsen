@@ -1,7 +1,7 @@
-package nl.fietsknooppunt
+package io.github.wolfraam.knooppunten
 
-import nl.fietsknooppunt.ui.map.MvtClipper
-import nl.fietsknooppunt.ui.map.MvtClipper.Pt
+import io.github.wolfraam.knooppunten.ui.map.MvtClipper
+import io.github.wolfraam.knooppunten.ui.map.MvtClipper.Pt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Fietsknooppunt</string>
+    <string name="app_name">Knooppunten</string>
+    <!-- Volledige naam, zoals in de Play Store -->
+    <string name="app_title">Knooppunten Fietsen</string>
 </resources>

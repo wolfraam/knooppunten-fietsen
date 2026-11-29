@@ -1,6 +1,6 @@
-package nl.fietsknooppunt
+package io.github.wolfraam.knooppunten
 
-import nl.fietsknooppunt.offline.RouteCorridor
+import io.github.wolfraam.knooppunten.offline.RouteCorridor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

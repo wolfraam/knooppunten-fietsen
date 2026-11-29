@@ -1,8 +1,8 @@
-package nl.fietsknooppunt
+package io.github.wolfraam.knooppunten
 
-import nl.fietsknooppunt.navigation.Fix
-import nl.fietsknooppunt.navigation.TripMeter
-import nl.fietsknooppunt.navigation.formatSpeed
+import io.github.wolfraam.knooppunten.navigation.Fix
+import io.github.wolfraam.knooppunten.navigation.TripMeter
+import io.github.wolfraam.knooppunten.navigation.formatSpeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue

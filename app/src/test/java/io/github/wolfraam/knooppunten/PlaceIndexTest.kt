@@ -1,8 +1,8 @@
-package nl.fietsknooppunt
+package io.github.wolfraam.knooppunten
 
-import nl.fietsknooppunt.data.Place
-import nl.fietsknooppunt.data.PlaceIndex
-import nl.fietsknooppunt.data.PlaceKind
+import io.github.wolfraam.knooppunten.data.Place
+import io.github.wolfraam.knooppunten.data.PlaceIndex
+import io.github.wolfraam.knooppunten.data.PlaceKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
