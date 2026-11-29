@@ -10,9 +10,12 @@ import kotlin.math.roundToInt
 enum class Announcement {
     /** Bij het begin en bij het passeren van een knooppunt: waar je nu heen moet. */
     NEXT_NODE,
-    /** Vooraf (op de afstanden uit [VoiceSettings.warnAtM]) het volgende knooppunt en het knooppunt daarna. */
+    /**
+     * Vooraf (op de afstanden uit [VoiceSettings.warnAtM]) het volgende knooppunt, welke kant je daar
+     * op gaat en het knooppunt daarna; vlak voor het knooppunt nog eens welke kant op.
+     */
     WARNING,
-    /** Van de route af (en om de zoveel seconden waar de route ligt) en terug op de route. */
+    /** Van de route af (één keer, en om de zoveel seconden waar de route ligt) en terug op de route. */
     OFF_ROUTE,
     /** De verkeerde kant op. */
     WRONG_WAY,
@@ -53,10 +56,12 @@ data class VoiceSettings(
  * Bepaalt wat er hardop gezegd wordt tijdens het navigeren. Krijgt elke nieuwe toestand van de
  * navigatie en geeft de zin(nen) terug om uit te spreken, of niets. Zegt (zie [Announcement]):
  * - bij het begin waar je heen moet;
- * - vooraf (op elke afstand uit [VoiceSettings.warnAtM]) het volgende knooppunt en het knooppunt daarna;
+ * - vooraf (op elke afstand uit [VoiceSettings.warnAtM]) het volgende knooppunt, welke kant je daar
+ *   op gaat ("daar linksaf naar 30") en het knooppunt daarna, en vlak ervoor nog eens welke kant op;
  * - bij het passeren van een knooppunt het nieuwe doel;
  * - van de route af (met waar de route ligt, en dat om de zoveel seconden opnieuw), terug op de
- *   route en verkeerd om;
+ *   route en verkeerd om. "Je bent van de route af" komt één keer: ga je vlak na het terugkomen
+ *   weer van de route af, dan zegt hij niets nieuws;
  * - elke paar kilometer de resterende afstand;
  * - aankomst.
  * Uitgezette meldingen worden wel bijgehouden maar niet uitgesproken, zodat ze bij weer aanzetten
@@ -76,12 +81,23 @@ class VoiceGuide(
      * opnieuw, en niet alsnog als hij pas na het passeren in de instellingen wordt aangezet.
      */
     private var warnedDownTo = 0.0
+    /** Vlak voor het doel al gezegd welke kant op (zelf, of in een vooraankondiging dichtbij). */
+    private var cued = false
     private var offRoute = false
     /** Naast de route nadat je er al op was (dan is het straks "terug op de route"). */
     private var leftRoute = false
     /** Naast de route: wanneer ([clock]) en waar het laatst gezegd is waar de route ligt. */
     private var routeToldAt = 0L
     private var routeToldFrom: Fix? = null
+    /**
+     * "Je bent van de route af" is gezegd en je bent sindsdien niet [REARM_M] meter over de route
+     * gefietst: wie dan weer van de route raakt, hoort dat niet opnieuw.
+     */
+    private var toldOffRoute = false
+    /** Waar je (langs het traject) terug op de route kwam. */
+    private var backAlong: Double? = null
+    /** Stil van de route af (zie [toldOffRoute]) en nog niets over gezegd: dan ook stil terug. */
+    private var quietlyOff = false
     private var wrongWay = false
     private var arrived = false
     private var remainingStep: Int? = null
@@ -125,16 +141,29 @@ class VoiceGuide(
         }
 
         if (rejoin != null) {
-            if (offRoute) return repeatWhere(s, rejoin, settings)
+            if (offRoute) return repeatWhere(s, rejoin, settings)?.also { quietlyOff = false }
             offRoute = true
             leftRoute = s.started
             wrongWay = false
+            if (s.started && toldOffRoute) {
+                // Net terug en nu weer ernaast (langs de rand van de route): niet opnieuw melden.
+                quietlyOff = true
+                routeToldAt = clock()
+                routeToldFrom = s.position
+                return null
+            }
             val where = whereIsTheRoute(s, rejoin)
+            if (s.started) toldOffRoute = true
             return Announcement.OFF_ROUTE to if (s.started) "Je bent van de route af. $where" else where
         }
         if (offRoute) {
             offRoute = false
+            backAlong = s.along
             remainingStep = step(info.remainingDistance)
+            if (quietlyOff) {
+                quietlyOff = false
+                return null
+            }
             // Staat "van de route af" uit, dan in elk geval het doel noemen als dat aan staat.
             val kind = if (settings.allows(Announcement.OFF_ROUTE)) Announcement.OFF_ROUTE else Announcement.NEXT_NODE
             val (way, turnAround) = wayAlongRoute(s)
@@ -144,6 +173,12 @@ class VoiceGuide(
                 (if (leftRoute) "Je bent terug op de route. " else "Je bent op de route. ") + way
             } else way
             return kind to aimAt(track, info, prefix)
+        }
+
+        val back = backAlong
+        if (toldOffRoute && back != null && (s.along ?: back) - back >= REARM_M) {
+            toldOffRoute = false
+            backAlong = null
         }
 
         if (s.wrongWay) {
@@ -167,10 +202,23 @@ class VoiceGuide(
         // Meerdere afstanden tegelijk gepasseerd (GPS-sprong): één melding, voor de kleinste.
         val due = settings.warnAtM.filter { it < warnedDownTo && info.distanceToNext <= it }.minOrNull()
         warnedDownTo = minOf(warnedDownTo, info.distanceToNext)
+        val ref = track.knooppunten[next].ref
+        val turn = track.turnAt(next)
         if (due != null) {
-            val ref = track.knooppunten[next].ref
-            val then = info.afterNext?.let { ", daarna naar ${track.knooppunten[it].ref}" } ?: ", het eindpunt"
+            // Zo dichtbij zegt de vooraankondiging al welke kant op; vlak ervoor hoeft dat niet nog eens.
+            if (info.distanceToNext <= CUE_COVERED_M) cued = true
+            val afterRef = info.afterNext?.let { track.knooppunten[it].ref }
+            val then = when {
+                afterRef == null -> ", het eindpunt"
+                turn != null -> ", daar ${turnPhrase(turn)} naar $afterRef"
+                else -> ", daarna naar $afterRef"
+            }
             return Announcement.WARNING to "Over ${spokenDistance(info.distanceToNext)} knooppunt $ref$then."
+        }
+        if (!cued && turn != null && info.distanceToNext <= CUE_M) {
+            cued = true
+            val way = turnPhrase(turn).let { if (it == TURN_AROUND) "keer je om" else it }
+            return Announcement.WARNING to "Bij knooppunt $ref $way."
         }
 
         val nowStep = step(info.remainingDistance)
@@ -244,6 +292,7 @@ class VoiceGuide(
     private fun aimAt(track: RouteTrack, info: NavInfo, prefix: String): String {
         val next = info.next ?: return "Je bent er bijna."
         target = next
+        cued = false
         // Vooraankondigingen die meteen zouden volgen zeggen niets nieuws: die vervallen.
         warnedDownTo = info.distanceToNext - WARN_MARGIN_M
         val ref = track.knooppunten[next].ref
@@ -259,6 +308,10 @@ class VoiceGuide(
         leftRoute = false
         routeToldAt = 0L
         routeToldFrom = null
+        toldOffRoute = false
+        backAlong = null
+        quietlyOff = false
+        cued = false
         wrongWay = false
         arrived = false
         remainingStep = null
@@ -276,12 +329,39 @@ class VoiceGuide(
         const val MIN_REMAINING_M = 200.0
         /** Minder dan zoveel meter verplaatst sinds de vorige keer: niet opnieuw zeggen waar de route ligt. */
         const val MIN_MOVED_M = 25.0
+        /** Zoveel meter over de route na het terugkomen, en "Je bent van de route af" mag weer. */
+        const val REARM_M = 150.0
+        /** Zo dicht bij een knooppunt nog eens welke kant je daar op gaat ("Bij knooppunt 20 linksaf."). */
+        const val CUE_M = 60.0
+        /** Een vooraankondiging zo dicht bij het knooppunt maakt dat laatste zinnetje overbodig. */
+        const val CUE_COVERED_M = 150.0
         /** Terug op de route: tot zoveel graden verschil tussen koers en route is het rechtdoor, schuin, af; verder omkeren. */
         const val STRAIGHT_DEG = 25f
         const val OBLIQUE_DEG = 65f
         const val TURN_DEG = 125f
     }
 }
+
+private const val TURN_AROUND = "omkeren"
+
+/**
+ * Welke kant je op gaat bij een bocht van [turn] graden (positief naar rechts): "rechtdoor",
+ * "schuin linksaf", "rechtsaf", "scherp linksaf" of "omkeren".
+ */
+fun turnPhrase(turn: Float): String {
+    val side = if (turn > 0) "rechtsaf" else "linksaf"
+    val a = kotlin.math.abs(turn)
+    return when {
+        a <= VoiceGuide.STRAIGHT_DEG -> "rechtdoor"
+        a <= VoiceGuide.OBLIQUE_DEG -> "schuin $side"
+        a <= VoiceGuide.TURN_DEG -> side
+        a <= SHARP_DEG -> "scherp $side"
+        else -> TURN_AROUND
+    }
+}
+
+/** Bij een knooppunt: tot zoveel graden is het een scherpe bocht, verder omkeren. */
+private const val SHARP_DEG = 160f
 
 /** Bijvoeglijke windrichting voor een koers in graden vanaf noord: "noordoostelijke". */
 fun compassAdjective(bearing: Float): String {

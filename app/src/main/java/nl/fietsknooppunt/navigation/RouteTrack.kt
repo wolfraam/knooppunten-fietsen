@@ -73,6 +73,24 @@ class RouteTrack private constructor(
     }
 
     /**
+     * De bocht bij knooppunt [index] van [knooppunten]: hoeveel graden de route daar afbuigt,
+     * -180..180 met positief naar rechts. Vergelijkt de richting van de laatste [TURN_SPAN_M] meter
+     * ervoor met die van de eerste [TURN_SPAN_M] meter erna. Null bij het begin en het eind, of als
+     * er geen richting te bepalen is.
+     */
+    fun turnAt(index: Int): Float? {
+        if (index <= 0 || index >= knooppunten.size - 1) return null
+        val at = nodeAlong[index]
+        val (lat0, lon0) = pointAt(at - TURN_SPAN_M)
+        val (lat1, lon1) = pointAt(at)
+        val (lat2, lon2) = pointAt(at + TURN_SPAN_M)
+        if ((lat0 == lat1 && lon0 == lon1) || (lat1 == lat2 && lon1 == lon2)) return null
+        val incoming = bearing(lat0, lon0, lat1, lon1)
+        val outgoing = bearing(lat1, lon1, lat2, lon2)
+        return ((outgoing - incoming) % 360f + 540f) % 360f - 180f
+    }
+
+    /**
      * De plek op het traject die het best bij ([lat], [lon]) past, gezocht tussen [from] en [to]
      * meter. Liggen meerdere stukken ongeveer even dichtbij (heen en terug over dezelfde weg, een
      * rondje), dan wint het eerste stuk vanaf [preferFrom]; zo springt de voortgang niet vooruit.
@@ -195,6 +213,8 @@ class RouteTrack private constructor(
         private const val AMBIGUITY_M = 15.0
         /** Zo dicht bij een knooppunt geldt het als gepasseerd en wordt het knooppunt erna 'volgende'. */
         const val PASSED_M = 15.0
+        /** Over zoveel meter voor en na een knooppunt wordt de richting voor [turnAt] bepaald. */
+        private const val TURN_SPAN_M = 40.0
         /** Hoe zwaar overgeslagen route telt bij het kiezen van het terugkeerpunt (per meter). */
         private const val SKIP_WEIGHT = 0.25
 
@@ -312,8 +332,10 @@ class RouteProgress(val track: RouteTrack) {
     /** Nieuwe positie; [gpsBearing] is de koers van het toestel als het (snel genoeg) beweegt. */
     fun update(fix: Fix, gpsBearing: Float? = null) {
         // Bij een onnauwkeurige positie niet te snel 'van de route af' melden.
-        val threshold = max(OFF_ROUTE_M, fix.accuracy)
         val current = along
+        // Eenmaal naast de route pas weer erop als je duidelijk dichterbij bent, zodat fietsen langs
+        // de grens niet steeds "van de route af" en "terug op de route" geeft.
+        val threshold = max(OFF_ROUTE_M, fix.accuracy) - if (current != null && !onRoute) REJOIN_MARGIN_M else 0.0
         val near = current?.let { track.match(fix.lat, fix.lon, it - BEHIND_M, it + AHEAD_M, it - JITTER_M, gpsBearing) }
         if (near != null && near.offset <= threshold) {
             accept(near, onRoute = true)
@@ -405,6 +427,8 @@ class RouteProgress(val track: RouteTrack) {
     companion object {
         /** Verder dan dit van het traject geldt als 'van de route af'. */
         const val OFF_ROUTE_M = 50.0
+        /** Naast de route ben je pas weer op de route binnen [OFF_ROUTE_M] min zoveel meter. */
+        const val REJOIN_MARGIN_M = 20.0
         private const val BEHIND_M = 60.0
         private const val AHEAD_M = 500.0
         private const val JITTER_M = 20.0

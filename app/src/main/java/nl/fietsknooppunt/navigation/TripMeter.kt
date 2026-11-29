@@ -17,6 +17,8 @@ data class TripStats(
 /**
  * Houdt de afgelegde afstand en de rijtijd bij. Alleen de tijd waarin je beweegt telt mee: bij
  * stilstand (stoplicht, koffie) loopt de rijtijd niet door, zodat het gemiddelde niet daalt.
+ * Een sprong die niet te fietsen is (sneller dan [MAX_SPEED]: een eerste positie die nog van ver
+ * weg kwam, de trein, de auto) telt niet mee; vanaf de nieuwe plek wordt verder gemeten.
  * Tijden in milliseconden van een monotone klok.
  */
 class TripMeter {
@@ -30,6 +32,8 @@ class TripMeter {
     private var finished = false
     /** Laatste positie die meetelde; daarvandaan wordt de volgende afstand gemeten. */
     private var anchor: Fix? = null
+    /** Wanneer [anchor] gemeten is. */
+    private var anchorAt = 0L
     private var speed: Double? = null
 
     /** Nieuwe positie met de snelheid van het toestel (m/s) als die bekend is. */
@@ -40,10 +44,19 @@ class TripMeter {
         val last = anchor
         if (last == null || previousAt == null) {
             anchor = fix
+            anchorAt = now
             speed = deviceSpeed?.toDouble()
             return
         }
         val d = KnooppuntNetwork.distance(last.lat, last.lon, fix.lat, fix.lon)
+        if (d > MIN_JUMP_M && d > MAX_SPEED * (now - anchorAt) / 1000.0) {
+            // Niet te fietsen: opnieuw beginnen vanaf hier, zonder afstand of rijtijd.
+            anchor = fix
+            anchorAt = now
+            pendingMs = 0L
+            speed = deviceSpeed?.toDouble()
+            return
+        }
         // Stilstaand zwerft de gps-positie wat; dat is geen gefietste afstand. Het ankerpunt blijft dan
         // staan, zodat langzaam lopen met de fiets later alsnog in één keer meetelt.
         val moving = if (deviceSpeed != null) deviceSpeed >= MIN_MOVING_SPEED else d > maxOf(fix.accuracy, MIN_STEP_M)
@@ -55,6 +68,7 @@ class TripMeter {
             movingMs += pendingMs
             pendingMs = 0L
             anchor = fix
+            anchorAt = now
         }
         speed = deviceSpeed?.toDouble() ?: if (moving) null else 0.0
     }
@@ -86,6 +100,10 @@ class TripMeter {
         const val MAX_ACCURACY_M = 40.0
         /** Pas een gemiddelde tonen na zoveel rijtijd (bewegend); daarvoor zegt het weinig. */
         const val MIN_AVERAGE_MS = 30_000L
+        /** Sneller dan dit (m/s, 90 km/u) fietst niemand: zo'n verplaatsing is een sprong. */
+        const val MAX_SPEED = 25.0
+        /** Kortere verplaatsingen zijn nooit een sprong (gps-gewiebel bij snel achter elkaar meten). */
+        const val MIN_JUMP_M = 200.0
     }
 }
 

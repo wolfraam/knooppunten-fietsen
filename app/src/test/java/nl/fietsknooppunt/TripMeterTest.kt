@@ -25,6 +25,31 @@ class TripMeterTest {
     }
 
     @Test
+    fun jumpThatCannotBeCycledIsNotCounted() {
+        val m = TripMeter()
+        // Eerste positie nog van ver weg (emulator in Californië, of de vorige plek van gisteren).
+        m.onFix(Fix(37.42, -122.08, 5.0), 0f, 0L)
+        m.onFix(fix(0), 5f, 1_000L)
+        assertEquals(0.0, m.stats().distance, 0.0)
+        // Daarna gewoon verder meten vanaf de nieuwe plek.
+        for (i in 1..5) m.onFix(fix(i), 5f, 1_000L + i * 20_000L)
+        assertEquals(500.0, m.stats().distance, 3.0)
+        assertEquals(5.0, m.stats().averageSpeed!!, 0.05)
+        // Een stuk met de trein: 30 km in 10 minuten (180 km/u) telt niet.
+        m.onFix(Fix(52.27, 5.0, 5.0), 50f, 701_000L)
+        assertEquals(500.0, m.stats().distance, 3.0)
+    }
+
+    @Test
+    fun fastButPossibleRidingCounts() {
+        val m = TripMeter()
+        // 400 m in 20 s = 72 km/u, bergaf: telt nog.
+        m.onFix(fix(0), 20f, 0L)
+        m.onFix(fix(4), 20f, 20_000L)
+        assertEquals(400.0, m.stats().distance, 3.0)
+    }
+
+    @Test
     fun standingStillAddsNoDistanceAndNoTime() {
         val m = TripMeter()
         m.onFix(fix(0), 5f, 0L)

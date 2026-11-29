@@ -107,6 +107,7 @@ Na elke testgroep: `adb logcat -d -b crash` moet leeg zijn, en
 |---|------|----------|
 | T10 | Tik **Maak je eerste route**. | Bewerkscherm. Zonder locatietoestemming en zonder eerdere kijkplek: zoekscherm **"Waar wil je fietsen?"** met zoekveld en "Begin bij waar je nu bent". |
 | T11 | Typ `Hilv` in het zoekveld. | Suggesties met **Hilversum** (offline, zonder internet). |
+| T11a | Typ `Amsterdam Zuid`. | Bovenaan **Zuid** (Wijk in Amsterdam), daarna Zuidas, Zuidoost, Oud-Zuid. |
 | T12 | Typ `xyzxyz`. | "Geen plaats gevonden voor “xyzxyz”". Wis met het kruisje (Zoekterm wissen). |
 | T13 | Zoek `Hilversum` en kies het resultaat. | Kaart opent op Hilversum met de PDOK-achtergrond (Zonlicht-kleuren, straatnamen), knooppunten als groene bolletjes met nummers en de netwerklijnen. Speld op de gekozen plaats. |
 | T14 | Tik **Naar mijn locatie** (locatieknop). | Uitleg/vraag om locatietoestemming. Sta toe (op 31+: "Precies", op 30+: "Bij gebruik van de app"). Kaart springt naar de emulatorpositie en zoomt zo ver uit dat een knooppunt in beeld is. |
@@ -153,7 +154,7 @@ Na elke testgroep: `adb logcat -d -b crash` moet leeg zijn, en
 | # | Stap | Verwacht |
 |---|------|----------|
 | T50 | Tandwiel **Instellingen** in Mijn routes. | Navigeren: Op het scherm / Scherm en spraak / Alleen spraak. Gesproken meldingen per soort, vooraankondiging (meerdere afstanden), resterende afstand per 1–10 km, herhalen naast de route (Niet/15 s/…/2 min), offline kaart "Vragen voor het navigeren". |
-| T51 | Kies **Scherm en spraak**. | Zonder Nederlandse stem: melding "Er is geen Nederlandse stem geïnstalleerd…" met **Nederlandse stem installeren**; zonder spraakmachine: "Deze telefoon heeft geen spraakfunctie…". Met stem: **Stem testen** spreekt "Over 300 meter knooppunt 42, daarna naar 17." |
+| T51 | Kies **Scherm en spraak**. | Zonder Nederlandse stem: melding "Er is geen Nederlandse stem geïnstalleerd…" met **Nederlandse stem installeren**; zonder spraakmachine: "Deze telefoon heeft geen spraakfunctie…". Met stem: **Stem testen** spreekt "Over 300 meter knooppunt 42, daar rechtsaf naar 17." |
 | T52 | Zet alle vooraankondigingsafstanden uit. | De laatste blijft aan (minstens één). |
 | T53 | Wijzig instellingen, sluit de app geheel (`am force-stop`), open opnieuw. | Instellingen zijn bewaard. |
 | T54 | **Over de app**. | Versie 0.1, bronnen, privacy, links. |
@@ -168,12 +169,12 @@ emulator op het begin van de route.
 |---|------|----------|
 | T60 | Route zonder offline kaart → **Navigeren**. | Dialoog **Kaart voor onderweg?** met Downloaden / **Zonder kaart** / Niet meer vragen. Kies Zonder kaart. |
 | T61 | Eerste keer navigeren. | Uitleg **Je locatie gebruiken** vóór de systeemvraag; op API 33+ ook **Meldingen tonen**. "Niet nu" → "Voor navigeren is je locatie nodig." met Toestemming geven. |
-| T62 | Geef toestemming. | Navigatiescherm: bovenaan volgend knooppunt + afstand en het knooppunt daarna; onderaan knooppunten/afstand te gaan, Afgelegd/Snelheid/Gemiddeld, pauzeknop. Volgend knooppunt paars. |
+| T62 | Geef toestemming. | Navigatiescherm: bovenaan volgend knooppunt + afstand en het knooppunt daarna; onderaan knooppunten/afstand te gaan, Afgelegd/Snelheid/Gemiddeld, pauzeknop. Volgend knooppunt paars. Onderpaneel uitgeklapt, ook als het de vorige rit ingeklapt was. |
 | T63 | Meldingenlade (`adb shell cmd statusbar expand-notifications`), meteen na het starten, nog stilstaand. | Melding "Naar NN · x m" met knop **Stoppen**, ook op API 33+ direct na **Toestaan** van meldingen (zonder eerst te rijden). |
-| T64 | Rit: `python3 tools/simulate_route.py 55 31` (sneller: `--snelheid 60`). Gemiddeld verschijnt pas na 30 s rijden. | Afstand naar volgend knooppunt loopt af; na passeren wordt het volgende knooppunt actief ("gehad"); Afgelegd en Snelheid lopen op; kaart volgt en draait mee. |
+| T64 | Rit: `python3 tools/simulate_route.py 55 31` (sneller: `--snelheid 60`). Gemiddeld verschijnt pas na 30 s rijden. | Afstand naar volgend knooppunt loopt af (ook als de emulator eerst ver weg stond: Afgelegd telt die sprong niet); na passeren wordt het volgende knooppunt actief ("gehad"); Afgelegd en Snelheid lopen op; kaart volgt en draait mee. |
 | T65 | Tijdens de rit: home-knop, 20 s wachten, terug naar de app. | Navigatie liep door (voorgrondservice), melding werd bijgewerkt. |
 | T66 | Scherm uit (`adb shell input keyevent 26`), 20 s, scherm aan. | Navigatie liep door; positie klopt. |
-| T67 | Afwijken: `python3 tools/simulate_detour.py 55 31`. | Bovenpaneel oranje, pijl en "… m terug naar de route, dan naar NN", oranje stippellijn, kaart zoomt uit. Terug op de route: weer normaal. |
+| T67 | Afwijken: `python3 tools/simulate_detour.py 55 31`. | Bovenpaneel oranje, pijl en "… m terug naar de route, dan naar NN", oranje stippellijn, kaart zoomt uit. Terug op de route: weer normaal. In logcat (tag `Spraak`) één keer "Je bent van de route af". |
 | T68 | Verkeerde kant op rijden (rit in omgekeerde volgorde: `simulate_route.py 31 55` nadat 55 gepasseerd is). | "Keer om" / "Je fietst de verkeerde kant op". |
 | T69 | Kompas / Volg mijn positie: schuif de kaart, tik locatieknop. | Kaart volgt weer; kompas wisselt "Kaart in rijrichting" / "Kaart met noord boven". |
 | T70 | Spraak-knop onder het kompas: uit en aan. | Wisselt; weer aan = vorige spraakstand. |

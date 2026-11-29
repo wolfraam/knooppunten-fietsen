@@ -225,8 +225,8 @@ fun NavigateScreen(
         )
     }
 
-    // Onderpaneel uitgeklapt of ingeklapt; onthouden voor de volgende rit.
-    var panelExpanded by rememberSaveable { mutableStateOf(!panelCollapsedPref(context)) }
+    // Onderpaneel uitgeklapt of ingeklapt; elke navigatie begint uitgeklapt.
+    var panelExpanded by rememberSaveable(ui.routeId) { mutableStateOf(true) }
     // Wat er boven en onder over de kaart ligt, zodat de camera de positie in het vrije deel houdt.
     val density = LocalDensity.current
     var topInset by remember { mutableStateOf(0.dp) }
@@ -298,10 +298,7 @@ fun NavigateScreen(
             BottomPanel(
                 ui,
                 expanded = panelExpanded,
-                onExpandedChange = {
-                    panelExpanded = it
-                    savePanelCollapsed(context, !it)
-                },
+                onExpandedChange = { panelExpanded = it },
                 onClose = viewModel::stop,
                 onEditRoute = onEditRoute,
                 onShowNode = { i ->
@@ -334,12 +331,6 @@ private fun askedNotifications(context: Context): Boolean =
 
 private fun markNotificationsAsked(context: Context) =
     context.getSharedPreferences("toestemming", Context.MODE_PRIVATE).edit().putBoolean("meldingen", true).apply()
-
-private fun panelCollapsedPref(context: Context): Boolean =
-    context.getSharedPreferences("navigatie", Context.MODE_PRIVATE).getBoolean("paneel_ingeklapt", false)
-
-private fun savePanelCollapsed(context: Context, collapsed: Boolean) =
-    context.getSharedPreferences("navigatie", Context.MODE_PRIVATE).edit().putBoolean("paneel_ingeklapt", collapsed).apply()
 
 /**
  * Zwevende kaart boven de kaart: links wat nu komt (knooppunt en afstand, of terug naar de route),

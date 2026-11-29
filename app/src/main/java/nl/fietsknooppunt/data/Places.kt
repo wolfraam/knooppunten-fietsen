@@ -32,13 +32,20 @@ data class Place(
  * Zoekt plaatsen op naam. Hoofdletters, accenten, koppeltekens en apostroffen tellen
  * niet mee, en een zoekterm mag ook midden in de naam beginnen, zolang dat aan het
  * begin van een woord is ("bosch" vindt 's-Hertogenbosch niet, "hertogenbosch" wel).
+ * Een wijk is ook te vinden met de stad ervoor of erachter, en met de woorden in een andere
+ * volgorde: "amsterdam zuid", "zuid amsterdam" en "amsterdam oud zuid" vinden allemaal wat.
  */
 class PlaceIndex(val places: List<Place>) {
 
     private val keys: List<String> = places.map { normalize(it.name) }
-    // Een wijk is ook te vinden met de stad erachter: "centrum utrecht".
+    // Een wijk is ook te vinden met de stad erachter of ervoor: "centrum utrecht", "utrecht centrum".
     private val altKeys: List<List<String>> = places.map { p ->
-        (p.altNames + listOfNotNull(p.city?.takeIf { it.isNotEmpty() }?.let { "${p.name} $it" })).map(::normalize)
+        val city = p.city?.takeIf { it.isNotEmpty() }
+        (p.altNames + listOfNotNull(city?.let { "${p.name} $it" }, city?.let { "$it ${p.name}" })).map(::normalize)
+    }
+    /** De woorden van naam en stad, voor zoeken met de woorden in een andere volgorde. */
+    private val words: List<List<String>> = places.map { p ->
+        normalize(listOfNotNull(p.name, p.city).joinToString(" ")).split(' ')
     }
 
     /**
@@ -50,11 +57,13 @@ class PlaceIndex(val places: List<Place>) {
     fun search(query: String, nearLat: Double? = null, nearLon: Double? = null, limit: Int = 50): List<Place> {
         val q = normalize(query)
         if (q.isEmpty()) return emptyList()
+        val queryWords = q.split(' ')
         val hits = ArrayList<Pair<Int, Int>>() // (index, matchniveau)
         for (i in places.indices) {
             val name = level(keys[i], q)?.let { 2 * it }
             val alt = altKeys[i].mapNotNull { level(it, q) }.minOrNull()?.let { 2 * it + 1 }
             val level = listOfNotNull(name, alt).minOrNull()
+                ?: (2 * ALL_WORDS).takeIf { queryWords.size > 1 && allWordsMatch(queryWords, words[i]) }
             if (level != null) hits.add(i to level)
         }
         val cosLat = cos(Math.toRadians(nearLat ?: 52.0))
@@ -74,6 +83,17 @@ class PlaceIndex(val places: List<Place>) {
             .map { places[it.first] }
     }
 
+    /** Elk zoekwoord is het begin van een ander woord van de plaats ("ams zuid oud" past op Oud-Zuid in Amsterdam). */
+    private fun allWordsMatch(query: List<String>, words: List<String>): Boolean {
+        val used = BooleanArray(words.size)
+        // Langste zoekwoorden eerst, zodat "zuid" niet het woord inpikt dat "z" ook had gekund.
+        for (w in query.sortedByDescending { it.length }) {
+            val j = words.indices.firstOrNull { !used[it] && words[it].startsWith(w) } ?: return false
+            used[j] = true
+        }
+        return true
+    }
+
     private fun level(key: String, q: String): Int? = when {
         key == q -> EXACT
         key.startsWith(q) -> PREFIX
@@ -85,6 +105,7 @@ class PlaceIndex(val places: List<Place>) {
         private const val EXACT = 0
         private const val PREFIX = 1
         private const val WORD = 2
+        private const val ALL_WORDS = 3
 
         private val MARKS = Regex("\\p{Mn}+")
         private val SEPARATORS = Regex("[\\s\\-‐‑–/.,()]+")

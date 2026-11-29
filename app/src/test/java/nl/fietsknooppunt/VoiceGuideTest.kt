@@ -11,6 +11,7 @@ import nl.fietsknooppunt.navigation.VoiceSettings
 import nl.fietsknooppunt.navigation.compassDirection
 import nl.fietsknooppunt.navigation.relativeDirection
 import nl.fietsknooppunt.navigation.spokenDistance
+import nl.fietsknooppunt.navigation.turnPhrase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,10 +24,14 @@ class VoiceGuideTest {
             "N,2,20,52.0,5.0146",
             "N,3,30,52.0,5.0292",
             "N,4,40,52.0,5.1752", // ~12 km van 1
-            "E,1,2", "E,2,3", "E,1,4",
+            "N,5,50,52.009,5.0146", // ~1 km ten noorden van 2
+            "N,6,60,51.991,5.0146", // ~1 km ten zuiden van 2
+            "E,1,2", "E,2,3", "E,1,4", "E,2,5", "E,2,6",
         )
     )
     private val track = RouteTrack.build(network, listOf(1L, 2L, 3L))!!
+    /** Naar het oosten tot 20, daar linksaf naar het noorden. */
+    private val left = RouteTrack.build(network, listOf(1L, 2L, 5L))!!
 
     private fun on(along: Double, t: RouteTrack = track) = NavigateUiState(
         routeId = 1, loading = false, track = t, position = Fix(52.0, 5.0),
@@ -44,7 +49,7 @@ class VoiceGuideTest {
         val g = VoiceGuide()
         assertEquals(listOf("Fiets naar knooppunt 20, 1 kilometer."), g.update(on(0.0)))
         assertEquals(emptyList<String>(), g.update(on(600.0)))
-        assertEquals(listOf("Over 300 meter knooppunt 20, daarna naar 30."), g.update(on(720.0)))
+        assertEquals(listOf("Over 300 meter knooppunt 20, daar rechtdoor naar 30."), g.update(on(720.0)))
         assertEquals(emptyList<String>(), g.update(on(800.0)))
         assertEquals(listOf("Knooppunt 20. Nu naar knooppunt 30, 1 kilometer."), g.update(on(1020.0)))
         // GPS-gewiebel terug vóór het knooppunt: niets opnieuw zeggen.
@@ -54,6 +59,68 @@ class VoiceGuideTest {
         val arrived = on(1995.0).copy(arrived = true, ridden = 1995.0)
         assertEquals(listOf("Je bent er! Je hebt 2 kilometer gefietst."), g.update(arrived))
         assertEquals(emptyList<String>(), g.update(arrived))
+    }
+
+    @Test
+    fun saysWhichWayToGoAtTheNextKnooppunt() {
+        val g = VoiceGuide()
+        g.update(on(0.0, left))
+        assertEquals(listOf("Over 300 meter knooppunt 20, daar linksaf naar 50."), g.update(on(720.0, left)))
+        assertEquals(emptyList<String>(), g.update(on(900.0, left)))
+        // Vlak ervoor nog eens, kort.
+        assertEquals(listOf("Bij knooppunt 20 linksaf."), g.update(on(950.0, left)))
+        assertEquals(emptyList<String>(), g.update(on(960.0, left)))
+        assertEquals(listOf("Knooppunt 20. Nu naar knooppunt 50, 1 kilometer."), g.update(on(1020.0, left)))
+    }
+
+    @Test
+    fun turnDirections() {
+        val right = RouteTrack.build(network, listOf(1L, 2L, 6L))!!
+        assertEquals(-90f, left.turnAt(1)!!, 2f)
+        assertEquals(90f, right.turnAt(1)!!, 2f)
+        assertEquals(0f, track.turnAt(1)!!, 2f)
+        assertEquals(null, track.turnAt(0))
+        assertEquals(null, track.turnAt(2))
+        assertEquals("rechtdoor", turnPhrase(10f))
+        assertEquals("schuin linksaf", turnPhrase(-45f))
+        assertEquals("rechtsaf", turnPhrase(90f))
+        assertEquals("scherp linksaf", turnPhrase(-140f))
+        assertEquals("omkeren", turnPhrase(178f))
+        // Heen en terug: bij het keerpunt omkeren.
+        val back = RouteTrack.build(network, listOf(1L, 2L, 1L))!!
+        val g = VoiceGuide()
+        g.update(on(0.0, back))
+        assertEquals(listOf("Over 300 meter knooppunt 20, daar omkeren naar 10."), g.update(on(720.0, back)))
+        assertEquals(listOf("Bij knooppunt 20 keer je om."), g.update(on(950.0, back)))
+    }
+
+    @Test
+    fun noLastCueAfterACloseWarning() {
+        val g = VoiceGuide()
+        val s = VoiceSettings(warnAtM = setOf(100))
+        g.update(on(0.0, left), s)
+        assertEquals(listOf("Over 100 meter knooppunt 20, daar linksaf naar 50."), g.update(on(905.0, left), s))
+        assertEquals(emptyList<String>(), g.update(on(950.0, left), s))
+    }
+
+    @Test
+    fun saysOffRouteOnlyOnceWhenHoveringAtTheEdge() {
+        val g = VoiceGuide()
+        g.update(on(100.0))
+        assertEquals(
+            listOf("Je bent van de route af. De route ligt 100 meter ten noorden van je."),
+            g.update(off(300.0, 95.0)),
+        )
+        assertEquals(listOf("Je bent terug op de route. Fiets naar knooppunt 20, 650 meter."), g.update(on(350.0)))
+        // Meteen weer ernaast en weer terug: niets nieuws.
+        assertEquals(emptyList<String>(), g.update(off(360.0, 60.0)))
+        assertEquals(emptyList<String>(), g.update(on(370.0)))
+        // Pas na een stuk over de route mag het weer.
+        assertEquals(emptyList<String>(), g.update(on(520.0)))
+        assertEquals(
+            listOf("Je bent van de route af. De route ligt 100 meter ten noorden van je."),
+            g.update(off(530.0, 95.0)),
+        )
     }
 
     @Test
@@ -237,8 +304,9 @@ class VoiceGuideTest {
         assertEquals(
             listOf(
                 "Fiets naar knooppunt 20, 1 kilometer.",
-                "Over 500 meter knooppunt 20, daarna naar 30.",
-                "Over 300 meter knooppunt 20, daarna naar 30.",
+                "Over 500 meter knooppunt 20, daar rechtdoor naar 30.",
+                "Over 300 meter knooppunt 20, daar rechtdoor naar 30.",
+                "Bij knooppunt 20 rechtdoor.",
                 "Knooppunt 20. Nu naar knooppunt 30, 1 kilometer.",
                 // Op hetzelfde moment als het knooppunt: komt één positie later, niet verloren.
                 "Nog 1 kilometer.",
@@ -314,7 +382,7 @@ class VoiceGuideTest {
             listOf(
                 "Het begin van de route ligt 400 meter ten noorden van je.",
                 "Je bent op de route. Fiets naar knooppunt 20, 1 kilometer.",
-                "Over 300 meter knooppunt 20, daarna naar 30.",
+                "Over 300 meter knooppunt 20, daar rechtdoor naar 30.",
                 "Knooppunt 20. Nu naar knooppunt 30, 1 kilometer.",
                 "Keer om, je fietst de verkeerde kant op.",
                 "Nog 1 kilometer.",
@@ -361,8 +429,10 @@ class VoiceGuideTest {
                 VoiceSettings.WARN_CHOICES.reversed().map { spokenDistance(it.toDouble()) },
                 forRef.map { it.removePrefix("Over ").substringBefore(" knooppunt") },
             )
-            val then = refs.getOrNull(i + 1)?.let { "daarna naar $it." } ?: "het eindpunt."
+            // Met welke kant je daar op gaat: "daar rechtsaf naar 30."
+            val then = refs.getOrNull(i + 1)?.let { " naar $it." } ?: "het eindpunt."
             assertTrue(forRef.all { it.endsWith(then) })
+            if (i + 1 < refs.size) assertTrue(forRef.all { it.contains(", daar ") })
         }
         assertEquals(
             listOf("Fiets naar knooppunt 31") + refs.zipWithNext { a, b -> "Knooppunt $a. Nu naar knooppunt $b" },

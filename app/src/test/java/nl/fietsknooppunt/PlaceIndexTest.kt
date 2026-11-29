@@ -23,6 +23,11 @@ class PlaceIndexTest {
             "Centrum\tw\tUtrecht\t52.09100\t5.11800\t\tUtrecht",
             "Centrum\tw\tNoord-Holland\t52.36824\t4.90066\t\tAmsterdam",
             "Centrumweg\th\tDrenthe\t52.80000\t6.50000\t",
+            "Amsterdam\tc\tNoord-Holland\t52.37308\t4.89245\t",
+            "Zuid\tw\tNoord-Holland\t52.33734\t4.89481\t\tAmsterdam",
+            "Oud-Zuid\tw\tNoord-Holland\t52.35006\t4.86444\t\tAmsterdam",
+            "Zuidas\tw\tNoord-Holland\t52.33778\t4.87344\t\tAmsterdam",
+            "Zuid\tw\tUtrecht\t52.06562\t5.13182\t\tUtrecht",
             "kapotte regel",
             "Onbekend\tx\tUtrecht\t52.0\t5.0\t",
         )
@@ -33,7 +38,7 @@ class PlaceIndexTest {
 
     @Test
     fun `kapotte regels worden overgeslagen`() {
-        assertEquals(13, index.places.size)
+        assertEquals(18, index.places.size)
     }
 
     @Test
@@ -53,6 +58,21 @@ class PlaceIndexTest {
             listOf("Centrum (Noord-Holland)", "Centrum (Utrecht)", "Centrumweg (Drenthe)"),
             names("centrum", 52.37, 4.90),
         )
+    }
+
+    @Test
+    fun `wijk zoeken met de stad ervoor`() {
+        // Eerst de wijk die precies zo heet, dan wijken die ermee beginnen, dan met de woorden door elkaar.
+        assertEquals(
+            listOf("Zuid (Noord-Holland)", "Zuidas (Noord-Holland)", "Oud-Zuid (Noord-Holland)"),
+            names("Amsterdam Zuid"),
+        )
+        assertEquals(listOf("Zuid (Noord-Holland)", "Oud-Zuid (Noord-Holland)", "Zuidas (Noord-Holland)"), names("zuid amsterdam"))
+        assertEquals(listOf("Oud-Zuid (Noord-Holland)"), names("amsterdam oud zuid"))
+        assertEquals(listOf("Oud-Zuid (Noord-Holland)"), names("zuid oud ams"))
+        assertEquals(listOf("Zuid (Utrecht)"), names("utrecht zuid"))
+        // Eén woord kan niet twee zoekwoorden dekken.
+        assertEquals(emptyList<String>(), names("zuid zuid"))
     }
 
     @Test

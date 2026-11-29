@@ -16,6 +16,8 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
   de verdeling (tikken: grote kaart); de keuze wordt onthouden.
   - Een lege route begint op je eigen locatie, anders waar je de vorige keer
     keek; de allereerste keer vraagt het zoekscherm "Waar wil je fietsen?".
+    Wijken zijn te vinden met de stad ervoor of erachter ("Amsterdam Zuid",
+    "Zuid Amsterdam"), ook met de woorden door elkaar.
   - Tik je start en je bestemming: de knooppunten ertussen vult de app zelf in
     (tussenpunten). **Vermijden** bij een tussenpunt laat de route eromheen lopen.
   - Tik op **Hierna invoegen** om ergens tussen te voegen. De oranje
@@ -49,6 +51,13 @@ Android-app om fietsroutes samen te stellen uit Nederlandse fietsknooppunten.
     noord boven. Na verschuiven brengt de locatieknop je terug.
   - Het volgende knooppunt is paars, op de kaart en in de rij onderin; oranje
     blijft voor waarschuwingen (van de route af, verkeerde kant op).
+  - Gesproken meldingen: voor elk knooppunt welke kant je daar op gaat ("Over
+    300 meter knooppunt 20, daar linksaf naar 30", vlak ervoor nog eens "Bij
+    knooppunt 20 linksaf"), en één keer "Je bent van de route af" als je van
+    de route raakt (fiets je langs de rand en ben je net terug, dan niet
+    opnieuw). Terug op de route geldt pas binnen ~30 m, zodat het niet heen en
+    weer springt.
+  - Het onderpaneel is in te klappen; elke navigatie begint uitgeklapt.
   - Onder het kompas zet een knop de spraak aan of uit (uit = op het scherm;
     weer aan = de spraakstand van daarvoor) en opent een tweede de
     instellingen; de navigatie loopt intussen door.

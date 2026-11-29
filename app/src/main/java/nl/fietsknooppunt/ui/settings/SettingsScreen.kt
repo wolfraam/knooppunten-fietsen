@@ -208,12 +208,12 @@ private val ANNOUNCEMENTS = listOf(
     AnnouncementOption(
         Announcement.WARNING,
         "Vooraankondiging",
-        "Voor een knooppunt: welk knooppunt, en waar je daarna heen gaat.",
+        "Voor een knooppunt: welk knooppunt, welke kant je daar op gaat (linksaf, rechtsaf, rechtdoor) en waar je daarna heen gaat.",
     ),
     AnnouncementOption(
         Announcement.OFF_ROUTE,
         "Van de route af",
-        "Als je van de route raakt: waar de route ligt, bijvoorbeeld \"300 meter rechtsvoor je\". En als je er weer op bent.",
+        "Als je van de route raakt (één keer): waar de route ligt, bijvoorbeeld \"300 meter rechtsvoor je\". En als je er weer op bent.",
     ),
     AnnouncementOption(Announcement.WRONG_WAY, "Verkeerde kant op", "Als je de route in de verkeerde richting fietst."),
     AnnouncementOption(Announcement.DISTANCE, "Resterende afstand", "Om de zoveel kilometer hoe ver het nog is."),
@@ -364,7 +364,7 @@ private fun VoiceCheck(modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.error,
             )
             else -> OutlinedButton(
-                onClick = { speaker.speak("Over 300 meter knooppunt 42, daarna naar 17.", interrupt = true) },
+                onClick = { speaker.speak("Over 300 meter knooppunt 42, daar rechtsaf naar 17.", interrupt = true) },
                 enabled = status == VoiceStatus.READY,
             ) {
                 Icon(painterResource(R.drawable.ic_volume), contentDescription = null, modifier = Modifier.size(18.dp))

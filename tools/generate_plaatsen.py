@@ -77,6 +77,9 @@ out geom;
 SOORT = {"city": "c", "town": "t", "village": "v", "hamlet": "h", "suburb": "w", "quarter": "w"}
 ALT_KEYS = ("official_name", "alt_name", "old_name", "short_name", "name:nl")
 DEDUPE_M = 2000   # dezelfde naam als node én als vlak: één plaats
+# Wijken met dezelfde naam in dezelfde stad: één wijk. In OSM staat het stadsdeel Zuid van Amsterdam
+# als node én als vlak, ruim 2 km uit elkaar; twee keer "Zuid, Wijk in Amsterdam" helpt niemand.
+WIJK_DEDUPE_M = 5000
 # Plaatsen die buiten de provinciegrenzen vallen maar toch vindbaar moeten zijn:
 # naam -> (provincie, extra andere namen, (lat, lon) in de buurt). In OSM is er één knoop
 # "Baarle" voor het hele dorp; die ligt in een Belgische enclave.
@@ -307,6 +310,16 @@ def main():
     parent = dict(zip(map(id, kept_wijken), parents(kept_wijken, [p for p in result if p[1] != "w"], gemeenten)))
     # Een wijk met dezelfde naam als zijn eigen stad (wijk "Zwolle" in Zwolle) voegt niets toe.
     result = [p for p in result if p[1] != "w" or parent[id(p)] != p[0]]
+    # Nodes eerst (het centrum van de wijk), dan de rest; daarna weer in de oude volgorde.
+    drop = set()
+    seen = {}
+    for p in sorted((p for p in result if p[1] == "w"), key=lambda p: not p[6]):
+        same = seen.setdefault((p[0].lower(), parent[id(p)]), [])
+        if any(dist_m((p[3], p[4]), (q[3], q[4])) < WIJK_DEDUPE_M for q in same):
+            drop.add(id(p))
+        else:
+            same.append(p)
+    result = [p for p in result if id(p) not in drop]
 
     per_prov = {}
     for p in result:

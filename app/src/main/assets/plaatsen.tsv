@@ -299,7 +299,6 @@ Armweide	h	Drenthe	52.76819	6.32318
 Arnemuiden	v	Zeeland	51.50000	3.67625	
 Arnhem	c	Gelderland	51.98426	5.91086	
 Arnhem-Noord	w	Gelderland	51.99143	5.92386		Arnhem
-Arnhem-Noord	w	Gelderland	52.01332	5.89665		Arnhem
 Arnhem-Zuid	w	Gelderland	51.95999	5.88123		Arnhem
 Arnhemse Broek	w	Gelderland	51.97818	5.92784		Arnhem
 Arriën	h	Overijssel	52.52608	6.44741	
@@ -675,7 +674,6 @@ Bleiswijk	v	Zuid-Holland	52.01096	4.53108
 Blekslage	h	Groningen	52.99034	7.06463	
 Blenkert	h	Limburg	51.26850	5.89830	
 Blerick	w	Limburg	51.36712	6.15107		Venlo
-Blerick	w	Limburg	51.36634	6.11992		Venlo
 Blerick-Midden	w	Limburg	51.36650	6.14857		Venlo
 Blerick-Noord	w	Limburg	51.37518	6.14628		Venlo
 Blerick-Zuid	w	Limburg	51.36045	6.14254		Venlo
@@ -4673,7 +4671,6 @@ Noord	w	Noord-Brabant	51.71109	5.31373		's-Hertogenbosch
 Noord	w	Noord-Brabant	51.58485	4.65627		Etten-Leur
 Noord	w	Noord-Holland	52.40257	4.93533	Gemeente Amsterdam, Stadsdeel Noord	Amsterdam
 Noord	w	Noord-Holland	52.31326	4.69005	Hoofddorp-Noord	Hoofddorp
-Noord	w	Noord-Holland	52.39945	4.96744		Amsterdam
 Noord	w	Overijssel	52.27374	6.81744		Hengelo
 Noord	w	Zuid-Holland	51.93302	4.47227		Rotterdam
 Noord	w	Zuid-Holland	52.02149	4.71840		Gouda
@@ -6162,7 +6159,6 @@ Strijenham	h	Zeeland	51.52380	4.15413
 Strijensas	v	Zuid-Holland	51.71521	4.58543	
 Strijp	h	Noord-Brabant	51.50039	5.62761	
 Strijp	w	Noord-Brabant	51.44428	5.44749		Eindhoven
-Strijp	w	Noord-Brabant	51.45386	5.41414		Eindhoven
 Strikberg	h	Noord-Brabant	51.62300	4.77321	
 Stroe	v	Gelderland	52.18624	5.69208	
 Stroe	h	Noord-Holland	52.92633	4.97582	
@@ -7382,7 +7378,6 @@ Zuid	w	Groningen	53.20235	6.59582		Groningen
 Zuid	w	Noord-Holland	52.33734	4.89481		Amsterdam
 Zuid	w	Noord-Holland	52.62515	4.73770		Alkmaar
 Zuid	w	Noord-Holland	52.30047	4.69430	Hoofddorp-Zuid	Hoofddorp
-Zuid	w	Noord-Holland	52.34173	4.86605		Amsterdam
 Zuid	w	Overijssel	52.55043	5.91859	Kampen-Zuid	Kampen
 Zuid	w	Utrecht	52.06562	5.13182		Utrecht
 Zuid	w	Zuid-Holland	52.02892	4.66044	Sint Victorwijk	Waddinxveen
